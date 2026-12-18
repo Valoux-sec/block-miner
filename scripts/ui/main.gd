@@ -594,7 +594,7 @@ func _rebuild_panel(keep_scroll: bool = true) -> void:
 		"stars":
 			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed, _on_buy_seal, _on_buy_stardust_well, _on_assisted_toggle, _on_assisted_threshold, _on_assisted_confirm, _on_choose_doctrine)
 		"quests":
-			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone, _on_claim_challenge, _on_expedition_open)
+			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone, _on_claim_challenge, _on_expedition_open, _on_start_eternal_challenge, _on_claim_eternal_challenge, _on_abandon_eternal_challenge)
 	if panel != null:
 		panels_root.add_child(panel)
 		if panel is ScrollContainer:
@@ -1161,6 +1161,46 @@ func _on_claim_challenge() -> void:
 		Sfx.play("error")
 
 
+func _on_claim_mastery(biome_idx: int) -> void:
+	var res: Dictionary = Game.claim_biome_mastery(biome_idx)
+	if bool(res.get("ok", false)):
+		Sfx.play("claim")
+		Game.vibrate(18)
+		var b: Dictionary = GameData.biome(int(res.biome))
+		_toast("Maîtrise %s %d/%d : +%d noyaux, +%d cristaux, +%d savoir" % [String(b.short), int(res.tier), GameData.BIOME_MASTERY_MAX_TIER, int(res.cores), int(res.crystals), int(res.research)], "gold")
+	else:
+		Sfx.play("error")
+
+
+func _on_start_eternal_challenge(id: String) -> void:
+	if Game.start_eternal_challenge(id):
+		Sfx.play("unlock")
+		Game.vibrate(16)
+		var def: Dictionary = GameData.eternal_challenge(id)
+		_toast("Défi éternel lancé : %s" % String(def.get("name", "Défi")), "coral")
+	else:
+		Sfx.play("error")
+
+
+func _on_claim_eternal_challenge() -> void:
+	var res: Dictionary = Game.claim_eternal_challenge()
+	if bool(res.get("ok", false)):
+		Sfx.play("claim")
+		Game.vibrate(18)
+		var def: Dictionary = GameData.eternal_challenge(String(res.id))
+		_toast("Défi éternel terminé : %s — +%s noyaux, +%s savoir, +%s cristaux" % [String(def.get("name", "Défi")), GameData.format_number(int(res.cores)), GameData.format_number(int(res.research)), GameData.format_number(int(res.crystals))], "coral")
+	else:
+		Sfx.play("error")
+
+
+func _on_abandon_eternal_challenge() -> void:
+	if Game.abandon_eternal_challenge():
+		Sfx.play("ui")
+		_toast("Défi éternel abandonné : progression perdue", "info")
+	else:
+		Sfx.play("error")
+
+
 func _on_unlock_depth(biome_idx: int, depth_idx: int) -> void:
 	if Game.unlock_depth(biome_idx, depth_idx):
 		Sfx.play("unlock")
@@ -1539,7 +1579,7 @@ func _rebuild_modal() -> void:
 	match _modal_kind:
 		"biomes":
 			body.add_child(_modal_header("CARTE CÉLESTE", "Sanctuaires & Profondeurs", UiKit.COL_TEAL))
-			body.add_child(UiKit.make_label("Chaque sanctuaire offre un gardien unique et des profondeurs plus dures, plus riches et plus rares. Les blocs blindés résistent aux machines : ton pic reste roi.", 30, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			body.add_child(UiKit.make_label("Chaque sanctuaire offre un gardien unique et des profondeurs plus dures, plus riches et plus rares. Les blocs blindés résistent aux machines : ton pic reste roi. La maîtrise de chaque sanctuaire est permanente : réclame ses paliers pour des récompenses et un bonus d'éclats et de Savoir.", 30, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 			var scroll := ScrollContainer.new()
 			scroll.custom_minimum_size = Vector2(0, 980)
 			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1547,7 +1587,7 @@ func _rebuild_modal() -> void:
 			scroll.follow_focus = true
 			var vs := scroll.get_v_scroll_bar()
 			vs.custom_minimum_size.x = 12.0
-			var list := PanelBuilders.make_biome_list(Game.state, _on_unlock_biome, _on_travel_biome, _on_unlock_depth, _on_travel_depth)
+			var list := PanelBuilders.make_biome_list(Game.state, _on_unlock_biome, _on_travel_biome, _on_unlock_depth, _on_travel_depth, _on_claim_mastery)
 			list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			scroll.add_child(list)
 			body.add_child(scroll)

@@ -112,7 +112,7 @@ func _metric_stats(samples: Array, field: String, time_metric: bool = false) -> 
 
 func _aggregate_samples(samples: Array) -> Dictionary:
 	var metrics := {}
-	for field in ["max_biome", "max_depth", "collection", "techs", "machines", "prestiges", "research", "cores", "expeditions_done", "stall_max_s", "stall_total_s", "no_purchase_s", "offline_shards", "ores_refined", "modules_installed"]:
+	for field in ["max_biome", "max_depth", "collection", "techs", "machines", "prestiges", "research", "cores", "expeditions_done", "mastery_tiers", "eternal_challenges_done", "stall_max_s", "stall_total_s", "no_purchase_s", "offline_shards", "ores_refined", "modules_installed"]:
 		metrics[field] = _metric_stats(samples, field)
 	for field in ["first_prestige_s", "first_biome_s", "first_depth_s"]:
 		metrics[field] = _metric_stats(samples, field, true)
@@ -169,6 +169,21 @@ func _spend(s: Dictionary, profile: String, observe: Dictionary) -> void:
 	for ch_guard in 8:
 		if not logic.is_challenge_claimable(s) or not bool(logic.claim_challenge(s).get("ok", false)):
 			break
+	# Maîtrise par biome : réclame les paliers atteints (récompenses et bonus permanents).
+	for b in GameData.BIOMES.size():
+		for _mg in 5:
+			if not bool(logic.mastery_info(s, b).get("claimable", false)) or not bool(logic.claim_biome_mastery(s, b).get("ok", false)):
+				break
+	# Défis éternels : réclame le défi prêt, puis lance le premier défi non terminé.
+	if logic.challenges_unlocked(s):
+		if logic.can_claim_any_eternal_challenge(s):
+			logic.claim_eternal_challenge(s)
+		if logic.eternal_challenge_active(s).is_empty():
+			for ec_def in GameData.ETERNAL_CHALLENGES:
+				var ec_id := String(ec_def.id)
+				if logic.eternal_challenge_rank(s, ec_id) < GameData.ETERNAL_CHALLENGE_MAX_RANK:
+					logic.start_eternal_challenge(s, ec_id)
+					break
 	for def in GameData.RELICS:
 		var rid := String(def.id)
 		var refine_guard := 0
@@ -437,6 +452,7 @@ func _progress_sig(s: Dictionary) -> String:
 		logic.techs_total(s), logic.machines_total(s), logic.eternal_level(s), logic.challenge_tier(s),
 		logic.stardust_well_level(s), logic.seals_owned_total(s), logic.relics_owned(s),
 		logic.expedition_wins(s), int(s.module_kits), int(s.stats.ores_refined),
+		logic.total_mastery_tiers(s), int(s.stats.eternal_challenges_done), logic.eternal_challenge_rank(s, logic.eternal_challenge_active_id(s)) if logic.eternal_challenge_active_id(s) != "" else 0,
 		logic.upgrade_level(s, "pickaxe") + logic.upgrade_level(s, "sentinel") + logic.upgrade_level(s, "resonance") + logic.upgrade_level(s, "fortune"),
 	]
 	for sid in ["origine", "destruction", "industrie", "exploration"]:
@@ -622,6 +638,8 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 	rec["techs"] = logic.techs_total(s)
 	rec["eternal_level"] = logic.eternal_level(s)
 	rec["challenge_tier"] = logic.challenge_tier(s)
+	rec["mastery_tiers"] = logic.total_mastery_tiers(s)
+	rec["eternal_challenges_done"] = int(s.stats.eternal_challenges_done)
 	rec["stardust_well_level"] = logic.stardust_well_level(s)
 	rec["machines"] = logic.machines_total(s)
 	rec["seals"] = logic.seals_owned_total(s)

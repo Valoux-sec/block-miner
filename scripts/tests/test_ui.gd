@@ -980,6 +980,78 @@ func _run() -> void:
 	main.set_process(true)
 	await get_tree().process_frame
 
+	# V3 : maîtrise par biome et défis éternels à modificateurs.
+	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
+	main.show_tab("quests")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "DÉFIS ÉTERNELS À MODIFICATEURS") and _node_has_text(main.panels_root, "Défis éternels verrouillés") and _find_named_button(main.panels_root, "Lancer le défi éternel Marée de Ruée") == null, "défis éternels verrouillés sans l'Éveil de la Faille")
+	Game.state.seals["eveil_faille"] = 1
+	Game.state.biomes_unlocked[5] = true
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var start_fureur := _find_named_button(main.panels_root, "Lancer le défi éternel Marée de Ruée")
+	_check(start_fureur != null and not start_fureur.disabled and start_fureur.custom_minimum_size.y >= UiKit.TOUCH_MIN and _node_has_text(main.panels_root, "Modificateur :") and _node_has_text(main.panels_root, "Rang 1"), "défis éternels ouverts après l'Éveil de la Faille avec modificateurs et rangs")
+	if start_fureur != null:
+		start_fureur.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.eternal_challenge_active_id(Game.state) == "fureur" and _node_has_text(main.toast_layer, "Défi éternel lancé : Marée de Ruée") and _find_named_button(main.panels_root, "Abandonner le défi éternel Marée de Ruée") != null, "défi éternel lancé depuis l'interface")
+	var start_chasse := _find_named_button(main.panels_root, "Lancer le défi éternel Chasse aux gardiens")
+	_check(start_chasse != null and start_chasse.disabled, "les autres défis éternels sont bloqués pendant qu'un défi est actif")
+	Game.logic._eternal_challenge_add(Game.state, "fevers", 3.0)
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var claim_fureur := _find_named_button(main.panels_root, "Défi éternel Marée de Ruée")
+	_check(claim_fureur != null and not claim_fureur.disabled and claim_fureur.custom_minimum_size.y >= UiKit.TOUCH_MIN and _node_has_text(main.panels_root, "3 / 3"), "défi éternel prêt : progression et bouton Réclamer affichés")
+	var cores_before := int(Game.state.cores)
+	if claim_fureur != null:
+		claim_fureur.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.eternal_challenge_rank(Game.state, "fureur") == 1 and Game.logic.eternal_challenge_active_id(Game.state) == "" and int(Game.state.cores) == cores_before + 8 and _node_has_text(main.toast_layer, "Défi éternel terminé : Marée de Ruée"), "défi éternel réclamé depuis l'interface : rang et récompenses")
+	var start_disette := _find_named_button(main.panels_root, "Lancer le défi éternel Serment de disette")
+	if start_disette != null:
+		start_disette.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var ec_abandon_btn := _find_named_button(main.panels_root, "Abandonner le défi éternel Serment de disette")
+	_check(ec_abandon_btn != null and ec_abandon_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "bouton Abandonner accessible pour le défi actif")
+	if ec_abandon_btn != null:
+		ec_abandon_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.eternal_challenge_active_id(Game.state) == "" and _node_has_text(main.toast_layer, "Défi éternel abandonné"), "défi éternel abandonné depuis l'interface")
+
+	# Maîtrise par biome dans la carte des sanctuaires.
+	Game.state.biome_mastery[0].blocks = 30
+	main._rebuild_panel(false)
+	main._open_modal("biomes")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var m_btn := _find_named_button(main.modal_layer, "Maîtrise Aube")
+	_check(_node_has_text(main.modal_layer, "Maîtrise · Aube") and _node_has_text(main.modal_layer, "Palier 0 / 5") and _node_has_text(main.modal_layer, "30 / 25 pts") and _node_has_text(main.modal_layer, "+2 noyaux • +2 cristaux") and _node_has_text(main.modal_layer, "+40 savoir") and m_btn != null and not m_btn.disabled and m_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "maîtrise du sanctuaire affichée avec progression, seuil, trois récompenses et bouton Réclamer")
+	var cry_before := int(Game.state.crystals)
+	var core_before := int(Game.state.cores)
+	if m_btn != null:
+		m_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.mastery_tier(Game.state, 0) == 1 and int(Game.state.crystals) == cry_before + 2 and int(Game.state.cores) == core_before + 2 and main._modal_open and main._modal_kind == "biomes" and _node_has_text(main.modal_layer, "Palier 1 / 5") and _node_has_text(main.modal_layer, "bonus actuel +3 % éclats et Savoir") and _node_has_text(main.toast_layer, "Maîtrise Aube 1/5"), "palier de maîtrise réclamé depuis la modale : récompenses et bonus affichés")
+	var m_btn2 := _find_named_button(main.modal_layer, "Maîtrise Aube")
+	_check(m_btn2 != null and m_btn2.disabled, "bouton de maîtrise verrouillé avant le palier suivant")
+	main.close_modal()
+	await get_tree().process_frame
+	Game.state.biome_mastery[1] = {"blocks": 1500, "bosses": 0, "tier": 5}
+	main._open_modal("biomes")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.modal_layer, "Maîtrise · Jade") and _node_has_text(main.modal_layer, "1 500 pts cumulés") and _node_has_text(main.modal_layer, "Maîtrise maximale") and _node_has_text(main.modal_layer, "Max") and _find_named_button(main.modal_layer, "Maîtrise Jade") == null, "maîtrise maximale : points cumulés et pastille Max affichés sans bouton")
+	main.close_modal()
+	await get_tree().process_frame
+
 	# Réinitialisation.
 	main._open_modal("reset_confirm")
 	await get_tree().process_frame

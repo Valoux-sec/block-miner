@@ -147,6 +147,11 @@ func _make_state() -> Dictionary:
 	st.next_doctrine = "destructeur"
 	st.eternal_specs = {"origine": 1, "destruction": 1, "industrie": 0, "exploration": 0}
 	st.expeditions = {"wins": 2, "active": {}}
+	st.biome_mastery[0] = {"blocks": 64, "bosses": 2, "tier": 2}
+	st.biome_mastery[1] = {"blocks": 32, "bosses": 0, "tier": 0}
+	st.eternal_challenges = {"active": {"id": "chasse", "value": 6.0, "rank": 1}, "ranks": {"fureur": 2, "disette": 1, "chasse": 1}, "done": 3, "abandoned": 1}
+	st.stats.mastery_tiers_claimed = 3
+	st.stats.eternal_challenges_done = 4
 	st.stats.expeditions_started = 2
 	st.stats.expeditions_completed = 2
 	st.stats.ores_refined = 3
@@ -390,6 +395,15 @@ func _run() -> void:
 	await _scroll_to_text(main.panels_root, "DÉFIS DE RENDEMENT")
 	_clear_toasts()
 	await _snap("16b_quests_rendement.png")
+	Game.replace_state_for_debug(_make_state())
+	main.show_tab("quests")
+	await get_tree().create_timer(0.25).timeout
+	await _scroll_to_text(main.panels_root, "DÉFIS ÉTERNELS À MODIFICATEURS")
+	_clear_toasts()
+	await _snap("16f_quests_defis_eternels.png")
+	Game.replace_state_for_debug(q_state)
+	main.show_tab("quests")
+	await get_tree().create_timer(0.2).timeout
 	Game.state.run_shards_earned = 980000
 	await _scroll_to_text(main.panels_root, "CHRONIQUES DE L'EMPIRE")
 	_clear_toasts()
@@ -405,6 +419,9 @@ func _run() -> void:
 	await get_tree().create_timer(0.25).timeout
 	_clear_toasts()
 	await _snap("19_biomes_haut.png")
+	await _scroll_to_text(main.modal_layer, "Maîtrise · Aube", 132.0)
+	_clear_toasts()
+	await _snap("19b_biomes_maitrise.png")
 	await _scroll_to_text(main.modal_layer, "Galeries de quartz")
 	_clear_toasts()
 	await _snap("20_biomes_profondeurs.png")

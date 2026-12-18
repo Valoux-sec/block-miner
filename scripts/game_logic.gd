@@ -43,6 +43,7 @@ func new_state(now: float = 0.0, today: String = "", yesterday: String = "") -> 
 		"biomes_unlocked": [true, false, false, false, false, false],
 		"depths_unlocked": _fresh_depths(),
 		"per_biome": _fresh_per_biome(),
+		"biome_mastery": _fresh_biome_mastery(),
 		"block": _make_block(0, "normal", 0),
 		"block_serial": 1,
 		"upgrades": {"pickaxe": 0, "resonance": 0, "sentinel": 0, "fortune": 0},
@@ -52,6 +53,7 @@ func new_state(now: float = 0.0, today: String = "", yesterday: String = "") -> 
 		"seals": {},
 		"eternal_level": 0,
 		"challenge_tier": 0,
+		"eternal_challenges": {"active": {}, "ranks": {}, "done": 0, "abandoned": 0},
 		"stardust_well_level": 0,
 		"relics": {},
 		"constellations": {"clarte": 0, "puissance": 0, "heritage": 0, "maree": 0, "etoile": 0, "ruee": 0, "assistance": 0},
@@ -103,6 +105,39 @@ func _fresh_per_biome() -> Array:
 	return arr
 
 
+func _fresh_biome_mastery() -> Array:
+	var arr := []
+	for i in GameData.BIOMES.size():
+		arr.append({"blocks": 0, "bosses": 0, "tier": 0})
+	return arr
+
+
+func _sanitize_eternal_challenges(raw) -> Dictionary:
+	var out := {"active": {}, "ranks": {}, "done": 0, "abandoned": 0}
+	if not (raw is Dictionary):
+		return out
+	var raw_ranks = raw.get("ranks", {})
+	if raw_ranks is Dictionary:
+		for def in GameData.ETERNAL_CHALLENGES:
+			var id := String(def.id)
+			var r := clampi(_safe_int(raw_ranks.get(id, 0)), 0, GameData.ETERNAL_CHALLENGE_MAX_RANK)
+			if r > 0:
+				out.ranks[id] = r
+	out.done = maxi(0, _safe_int(raw.get("done", 0)))
+	out.abandoned = maxi(0, _safe_int(raw.get("abandoned", 0)))
+	var ra = raw.get("active", {})
+	if ra is Dictionary:
+		var aid := String(ra.get("id", ""))
+		if not GameData.eternal_challenge(aid).is_empty():
+			var base_rank := int(out.ranks.get(aid, 0))
+			out.active = {
+				"id": aid,
+				"value": _safe_float(ra.get("value", 0.0), 0.0, 0.0, 1.0e18),
+				"rank": clampi(_safe_int(ra.get("rank", base_rank), base_rank), 0, GameData.ETERNAL_CHALLENGE_MAX_RANK),
+			}
+	return out
+
+
 func _fresh_stats() -> Dictionary:
 	return {
 		"taps": 0, "crits": 0, "blocks_broken": 0, "bosses_defeated": 0,
@@ -114,7 +149,8 @@ func _fresh_stats() -> Dictionary:
 		"events_experienced": 0, "machines_bought": 0, "techs_bought": 0,
 		"cores_earned": 0, "research_earned": 0, "legendary_bosses": 0,
 		"milestones_claimed": 0, "expeditions_started": 0, "expeditions_completed": 0,
-		"ores_refined": 0, "specs_bought": 0, "weak_points_hit": 0, "doctrines_chosen": 0
+		"ores_refined": 0, "specs_bought": 0, "weak_points_hit": 0, "doctrines_chosen": 0,
+		"mastery_tiers_claimed": 0, "eternal_challenges_done": 0
 	}
 
 
@@ -269,6 +305,18 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 		s.current_biome = 0
 		s.current_depth = 0
 
+	# Maîtrise permanente des sanctuaires (absente des anciennes sauvegardes).
+	var raw_bm = raw.get("biome_mastery", [])
+	if raw_bm is Array:
+		for i in GameData.BIOMES.size():
+			if i < raw_bm.size() and raw_bm[i] is Dictionary:
+				var md: Dictionary = raw_bm[i]
+				s.biome_mastery[i] = {
+					"blocks": maxi(0, _safe_int(md.get("blocks", 0))),
+					"bosses": maxi(0, _safe_int(md.get("bosses", 0))),
+					"tier": clampi(_safe_int(md.get("tier", 0)), 0, GameData.BIOME_MASTERY_MAX_TIER),
+				}
+
 	var raw_up: Dictionary = raw.get("upgrades", {}) if raw.get("upgrades", {}) is Dictionary else {}
 	for id in UPGRADE_KEYS:
 		s.upgrades[id] = maxi(0, _safe_int(raw_up.get(id, 0)))
@@ -286,6 +334,9 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 	# Éternité : absents des anciennes sauvegardes, ils démarrent à zéro.
 	s.eternal_level = clampi(_safe_int(raw.get("eternal_level", 0)), 0, GameData.ETERNAL_MAX_LEVEL)
 	s.challenge_tier = clampi(_safe_int(raw.get("challenge_tier", 0)), 0, GameData.CHALLENGE_MAX_TIER)
+	s.eternal_challenges = _sanitize_eternal_challenges(raw.get("eternal_challenges", {}))
+	if not challenges_unlocked(s):
+		s.eternal_challenges.active = {}
 	s.stardust_well_level = clampi(_safe_int(raw.get("stardust_well_level", 0)), 0, GameData.STARDUST_WELL_MAX_LEVEL)
 
 	var raw_relics: Dictionary = raw.get("relics", {}) if raw.get("relics", {}) is Dictionary else {}
@@ -420,7 +471,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 		if block_valid:
 			var max_hp := float(rb.get("max_hp", 1.0))
 			var cycle := clampi(int(rb.get("cycle", s.block_serial)), 0, 100000000)
-			var fallback := _make_block(b_idx, kind, cycle, d_idx, _as_bool(rb.get("legendary", false)))
+			var fallback := _make_block(b_idx, kind, cycle, d_idx, _as_bool(rb.get("legendary", false)), s)
 			var phases := maxi(1, int(rb.get("phases", fallback.phases)))
 			if kind != "boss":
 				phases = 0
@@ -442,12 +493,12 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 				"legendary": _as_bool(rb.get("legendary", false)) if kind == "boss" else false
 			}
 			if float(s.block.hp) <= 0.01:
-				s.block = _make_block(s.current_biome, "normal", s.block_serial, s.current_depth)
+				s.block = _make_block(s.current_biome, "normal", s.block_serial, s.current_depth, false, s)
 			else:
 				s.current_biome = int(s.block.biome)
 				s.current_depth = int(s.block.depth)
 	if not block_valid:
-		s.block = _make_block(s.current_biome, "normal", s.block_serial, s.current_depth)
+		s.block = _make_block(s.current_biome, "normal", s.block_serial, s.current_depth, false, s)
 	# Échelle persistante de l'empire : le coût des machines suit la frontière atteinte.
 	s.empire_scale = _safe_float(raw.get("empire_scale", 1.0), 1.0, 1.0, 1.0e12)
 	if block_valid:
@@ -463,7 +514,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 # Blocs et progression
 # ---------------------------------------------------------------------------
 
-func _make_block(biome_idx: int, kind: String, cycle: int, depth_idx: int = 0, legendary: bool = false) -> Dictionary:
+func _make_block(biome_idx: int, kind: String, cycle: int, depth_idx: int = 0, legendary: bool = false, state: Dictionary = {}) -> Dictionary:
 	var b := GameData.biome(biome_idx)
 	var dep := GameData.depth_def(biome_idx, depth_idx)
 	var hp := GameData.BASE_BLOCK_HP * float(b.hp_mult) * float(dep.hp_mult)
@@ -513,6 +564,13 @@ func _make_block(biome_idx: int, kind: String, cycle: int, depth_idx: int = 0, l
 			if block_name == "":
 				var names: Array = b.block_names
 				block_name = String(names[posmod(cycle, names.size())])
+	var active_ch := eternal_challenge_active_id(state) if not state.is_empty() else ""
+	if active_ch == "profondeur" and depth_idx >= 1:
+		reward *= 1.20
+		if kind != "boss":
+			armor = clampf(armor + 0.10, 0.0, 0.75)
+	if active_ch == "chasse" and kind == "boss":
+		hp *= 1.30
 	return {
 		"biome": biome_idx, "depth": clampi(depth_idx, 0, GameData.depth_count(biome_idx) - 1), "kind": kind, "name": block_name,
 		"hp": hp, "max_hp": hp, "reward": reward, "cycle": cycle, "ore_id": ore_id,
@@ -547,7 +605,7 @@ func _spawn_next(state: Dictionary, biome_idx: int, rng: RandomNumberGenerator, 
 			kind = "normal"
 	var cycle := int(state.block_serial)
 	state.block_serial = cycle + 1
-	state.block = _make_block(biome_idx, kind, cycle, depth, legendary)
+	state.block = _make_block(biome_idx, kind, cycle, depth, legendary, state)
 	return state.block
 
 
@@ -783,6 +841,227 @@ func claim_challenge(state: Dictionary) -> Dictionary:
 	return {"ok": true, "tier": tier, "cores": cores, "research": research}
 
 
+# --- Maîtrise par biome -----------------------------------------------------
+
+func mastery_points(state: Dictionary, biome_idx: int) -> int:
+	var b := clampi(biome_idx, 0, GameData.BIOMES.size() - 1)
+	if not (state.get("biome_mastery", null) is Array) or b >= state.biome_mastery.size():
+		return 0
+	var m = state.biome_mastery[b]
+	if not (m is Dictionary):
+		return 0
+	return maxi(0, _safe_int(m.get("blocks", 0))) + GameData.BIOME_MASTERY_BOSS_POINTS * maxi(0, _safe_int(m.get("bosses", 0)))
+
+
+func mastery_tier(state: Dictionary, biome_idx: int) -> int:
+	var b := clampi(biome_idx, 0, GameData.BIOMES.size() - 1)
+	if not (state.get("biome_mastery", null) is Array) or b >= state.biome_mastery.size():
+		return 0
+	var m = state.biome_mastery[b]
+	if not (m is Dictionary):
+		return 0
+	return clampi(_safe_int(m.get("tier", 0)), 0, GameData.BIOME_MASTERY_MAX_TIER)
+
+
+func biome_mastery_bonus(state: Dictionary, biome_idx: int = -1) -> float:
+	var b := int(state.get("current_biome", 0)) if biome_idx < 0 else biome_idx
+	return 1.0 + GameData.BIOME_MASTERY_BONUS_PER_TIER * float(mastery_tier(state, b))
+
+
+func total_mastery_tiers(state: Dictionary) -> int:
+	var n := 0
+	for b in GameData.BIOMES.size():
+		n += mastery_tier(state, b)
+	return n
+
+
+func _mastery_reward(biome_idx: int, tier_idx: int) -> Dictionary:
+	var b := clampi(biome_idx, 0, GameData.BIOMES.size() - 1)
+	var t := clampi(tier_idx, 0, GameData.BIOME_MASTERY_MAX_TIER - 1)
+	return {
+		"crystals": _capped_value(float(2 + int(b / 2) + t), true),
+		"cores": _capped_value(float(2 + b + t * 2)),
+		"research": _capped_value(float(40 * (b + 1) * (t + 1))),
+	}
+
+
+func mastery_info(state: Dictionary, biome_idx: int) -> Dictionary:
+	var b := clampi(biome_idx, 0, GameData.BIOMES.size() - 1)
+	var bdef := GameData.biome(b)
+	var tier := mastery_tier(state, b)
+	var points := mastery_points(state, b)
+	var maxed := tier >= GameData.BIOME_MASTERY_MAX_TIER
+	var threshold := int(GameData.BIOME_MASTERY_THRESHOLDS[clampi(tier, 0, GameData.BIOME_MASTERY_THRESHOLDS.size() - 1)]) if not maxed else int(GameData.BIOME_MASTERY_THRESHOLDS[GameData.BIOME_MASTERY_THRESHOLDS.size() - 1])
+	var reward := _mastery_reward(b, clampi(tier, 0, GameData.BIOME_MASTERY_MAX_TIER - 1))
+	var bonus_pct := float(tier) * GameData.BIOME_MASTERY_BONUS_PER_TIER * 100.0
+	return {
+		"biome": b, "name": String(bdef.short), "full_name": String(bdef.name), "color": String(bdef.get("colors", {}).get("primary", "#5FF3E0")),
+		"tier": tier, "max_tier": GameData.BIOME_MASTERY_MAX_TIER, "points": points, "threshold": threshold,
+		"ratio": clampf(float(points) / float(maxi(1, threshold)), 0.0, 1.0), "maxed": maxed,
+		"claimable": not maxed and points >= threshold, "bonus_pct": bonus_pct,
+		"crystals": int(reward.crystals), "cores": int(reward.cores), "research": int(reward.research),
+	}
+
+
+func claim_biome_mastery(state: Dictionary, biome_idx: int) -> Dictionary:
+	var info := mastery_info(state, biome_idx)
+	if not bool(info.get("claimable", false)):
+		return {"ok": false}
+	var b := int(info.biome)
+	var crystals := int(info.crystals)
+	var cores := int(info.cores)
+	var research := int(info.research)
+	_add_crystals(state, crystals)
+	_add_cores(state, cores)
+	_add_research(state, research)
+	state.biome_mastery[b].tier = mini(GameData.BIOME_MASTERY_MAX_TIER, int(state.biome_mastery[b].tier) + 1)
+	state.stats.mastery_tiers_claimed = int(state.get("stats", {}).get("mastery_tiers_claimed", 0)) + 1
+	return {"ok": true, "biome": b, "tier": int(info.tier) + 1, "crystals": crystals, "cores": cores, "research": research}
+
+
+func can_claim_any_mastery(state: Dictionary) -> bool:
+	for b in GameData.BIOMES.size():
+		if bool(mastery_info(state, b).get("claimable", false)):
+			return true
+	return false
+
+
+# --- Défis éternels à modificateurs ---------------------------------------
+
+func eternal_challenge_active(state: Dictionary) -> Dictionary:
+	var ec = state.get("eternal_challenges", {})
+	if ec is Dictionary and ec.get("active", {}) is Dictionary:
+		return ec.active
+	return {}
+
+
+func eternal_challenge_active_id(state: Dictionary) -> String:
+	var a := eternal_challenge_active(state)
+	var id := String(a.get("id", ""))
+	return id if not GameData.eternal_challenge(id).is_empty() else ""
+
+
+func eternal_challenge_rank(state: Dictionary, id: String) -> int:
+	var ec = state.get("eternal_challenges", {})
+	var ranks = ec.get("ranks", {}) if ec is Dictionary else {}
+	var r := clampi(_safe_int(ranks.get(id, 0)) if ranks is Dictionary else 0, 0, GameData.ETERNAL_CHALLENGE_MAX_RANK)
+	var a := eternal_challenge_active(state)
+	if String(a.get("id", "")) == id:
+		r = clampi(_safe_int(a.get("rank", r), r), 0, GameData.ETERNAL_CHALLENGE_MAX_RANK)
+	return r
+
+
+func _eternal_challenge_target(def: Dictionary, rank: int) -> int:
+	return _capped_value(float(def.target) * pow(float(GameData.ETERNAL_CHALLENGE_TARGET_GROWTH), float(rank)))
+
+
+func _eternal_challenge_reward(def: Dictionary, rank: int) -> Dictionary:
+	var scale := pow(float(GameData.ETERNAL_CHALLENGE_REWARD_GROWTH), float(rank))
+	return {
+		"cores": _capped_value(float(def.cores) * scale),
+		"research": _capped_value(float(def.research) * scale),
+		"crystals": _capped_value(float(def.crystals) * scale, true),
+	}
+
+
+func eternal_challenge_info(state: Dictionary, id: String) -> Dictionary:
+	var def := GameData.eternal_challenge(id)
+	if def.is_empty():
+		return {}
+	var active := eternal_challenge_active(state)
+	var is_active := String(active.get("id", "")) == id
+	var rank := eternal_challenge_rank(state, id)
+	var locked := not challenges_unlocked(state)
+	var maxed := not is_active and not locked and rank >= GameData.ETERNAL_CHALLENGE_MAX_RANK
+	var target := _eternal_challenge_target(def, rank)
+	var value := clampf(_safe_float(active.get("value", 0.0), 0.0, 0.0, 1.0e18), 0.0, float(target)) if is_active else 0.0
+	var reward := _eternal_challenge_reward(def, rank)
+	return {
+		"id": id, "name": String(def.name), "desc": String(def.desc) % GameData.format_number(target),
+		"modifier": String(def.modifier), "icon": String(def.icon), "color": String(def.color), "metric": String(def.metric),
+		"locked": locked, "active": is_active, "maxed": maxed, "rank": rank,
+		"target": target, "value": int(floor(value)), "ratio": clampf(value / float(maxi(1, target)), 0.0, 1.0),
+		"claimable": not locked and is_active and value >= float(target),
+		"cores": int(reward.cores), "research": int(reward.research), "crystals": int(reward.crystals),
+	}
+
+
+func start_eternal_challenge(state: Dictionary, id: String) -> bool:
+	if not challenges_unlocked(state) or not eternal_challenge_active(state).is_empty():
+		return false
+	var def := GameData.eternal_challenge(id)
+	if def.is_empty() or eternal_challenge_rank(state, id) >= GameData.ETERNAL_CHALLENGE_MAX_RANK:
+		return false
+	var ec: Dictionary = state.eternal_challenges
+	ec.active = {"id": id, "value": 0.0, "rank": eternal_challenge_rank(state, id)}
+	return true
+
+
+func claim_eternal_challenge(state: Dictionary) -> Dictionary:
+	var id := eternal_challenge_active_id(state)
+	if id == "":
+		return {"ok": false}
+	var info := eternal_challenge_info(state, id)
+	if not bool(info.get("claimable", false)):
+		return {"ok": false}
+	var rank := int(info.rank)
+	var cores := int(info.cores)
+	var research := int(info.research)
+	var crystals := int(info.crystals)
+	_add_cores(state, cores)
+	_add_research(state, research)
+	_add_crystals(state, crystals)
+	var ec: Dictionary = state.eternal_challenges
+	var ranks = ec.get("ranks", {}) if ec.get("ranks", {}) is Dictionary else {}
+	ranks[id] = mini(GameData.ETERNAL_CHALLENGE_MAX_RANK, rank + 1)
+	ec.ranks = ranks
+	ec.active = {}
+	ec.done = int(ec.get("done", 0)) + 1
+	state.stats.eternal_challenges_done = int(state.get("stats", {}).get("eternal_challenges_done", 0)) + 1
+	return {"ok": true, "id": id, "rank": rank, "cores": cores, "research": research, "crystals": crystals}
+
+
+func abandon_eternal_challenge(state: Dictionary) -> bool:
+	if eternal_challenge_active_id(state) == "":
+		return false
+	var ec: Dictionary = state.eternal_challenges
+	ec.active = {}
+	ec.abandoned = int(ec.get("abandoned", 0)) + 1
+	return true
+
+
+func can_claim_any_eternal_challenge(state: Dictionary) -> bool:
+	if eternal_challenge_active_id(state) == "":
+		return false
+	return bool(eternal_challenge_info(state, eternal_challenge_active_id(state)).get("claimable", false))
+
+
+func eternal_challenges_done(state: Dictionary) -> int:
+	var ec = state.get("eternal_challenges", {})
+	if not (ec is Dictionary):
+		return 0
+	return maxi(0, _safe_int(ec.get("done", 0)))
+
+
+func _eternal_challenge_add(state: Dictionary, metric: String, amount: float) -> void:
+	if amount <= 0.0:
+		return
+	var id := eternal_challenge_active_id(state)
+	if id == "":
+		return
+	var def := GameData.eternal_challenge(id)
+	if String(def.get("metric", "")) != metric:
+		return
+	var ec = state.get("eternal_challenges", {})
+	if not (ec is Dictionary) or not (ec.get("active", {}) is Dictionary):
+		return
+	var active: Dictionary = ec.active
+	var rank := _safe_int(active.get("rank", 0))
+	var target := _eternal_challenge_target(def, rank)
+	active["value"] = minf(float(target), _safe_float(active.get("value", 0.0), 0.0, 0.0, 1.0e18) + amount)
+	ec.active = active
+
+
 func techs_total(state: Dictionary) -> int:
 	var n := 0
 	for def in GameData.TECHS:
@@ -939,7 +1218,9 @@ func shards_multiplier(state: Dictionary) -> float:
 	var deep := 1.0 + 0.10 * float(tech_level(state, "profondeur")) if int(state.get("current_depth", 0)) >= 1 else 1.0
 	var fusion := 1.10 if tech_level(state, "singularite") > 0 else 1.0
 	var spec := 1.0 + 0.06 * float(eternal_spec_level(state, "origine"))
-	return fortune * plume * clarte * triage * seal * deep * fusion * eternal_multiplier(state) * spec * doctrine_mod(state, "shard_mult", 1.0)
+	var mastery := biome_mastery_bonus(state)
+	var challenge := 1.25 if eternal_challenge_active_id(state) == "disette" else 1.0
+	return fortune * plume * clarte * triage * seal * deep * fusion * eternal_multiplier(state) * spec * doctrine_mod(state, "shard_mult", 1.0) * mastery * challenge
 
 
 func golden_chance(state: Dictionary) -> float:
@@ -1138,6 +1419,8 @@ func power_capacity(state: Dictionary) -> float:
 	if lvl > 0.0:
 		cap *= float(reactor_mode_def(state).get("capacity_mult", 1.0))
 		cap *= machine_module_output(state, "reactor")
+	if eternal_challenge_active_id(state) == "disette":
+		cap *= 0.80
 	return cap
 
 
@@ -1281,6 +1564,7 @@ func research_break_gain(state: Dictionary, biome_idx: int, depth_idx: int) -> i
 	mult *= eternal_multiplier(state)
 	if biome_idx == 1:
 		mult *= 1.15 + 0.05 * float(depth_idx)
+	mult *= biome_mastery_bonus(state, biome_idx)
 	return maxi(1, int(round(float(base) * mult)))
 
 
@@ -1404,8 +1688,9 @@ func expected_cores_per_break(state: Dictionary) -> float:
 
 func _offline_fever_factor(state: Dictionary, rates: Dictionary) -> float:
 	## Part moyenne du temps passée en Ruée pendant une session automatique.
-	var meter_s := float(rates.get("sentinel_strikes", 0.0)) * float(GameData.FEVER_AUTO_HIT_GAIN)
-	meter_s += float(rates.get("drill_strikes", 0.0)) * 2.0 + float(rates.get("breaks_s", 0.0)) * float(GameData.FEVER_BREAK_GAIN)
+	var fg := etern_challenge_fever_gain_mult(state)
+	var meter_s := (float(rates.get("sentinel_strikes", 0.0)) * float(GameData.FEVER_AUTO_HIT_GAIN)
+		+ float(rates.get("drill_strikes", 0.0)) * 2.0 + float(rates.get("breaks_s", 0.0)) * float(GameData.FEVER_BREAK_GAIN)) * fg
 	if meter_s <= 0.0001:
 		return 1.0
 	var dur := fever_duration(state)
@@ -1451,8 +1736,15 @@ func offline_cores_s(state: Dictionary) -> float:
 	return (refinery_cps(state) + float(rates.breaks_s) * expected_cores_per_break(state)) * offline_multiplier(state)
 
 
+func etern_challenge_fever_gain_mult(state: Dictionary) -> float:
+	return 1.5 if eternal_challenge_active_id(state) == "fureur" else 1.0
+
+
 func fever_duration(state: Dictionary) -> float:
-	return GameData.FEVER_DURATION + 2.0 * float(constellation_level(state, "ruee"))
+	var dur := GameData.FEVER_DURATION + 2.0 * float(constellation_level(state, "ruee"))
+	if eternal_challenge_active_id(state) == "fureur":
+		dur = maxf(2.0, dur - 3.0)
+	return dur
 
 
 func fever_multiplier(state: Dictionary) -> float:
@@ -1479,6 +1771,7 @@ func _add_shards(state: Dictionary, amount: int) -> void:
 	state.stats.total_shards_earned = int(state.stats.total_shards_earned) + amount
 	if int(state.run_shards_earned) > int(state.stats.best_run_shards):
 		state.stats.best_run_shards = int(state.run_shards_earned)
+	_eternal_challenge_add(state, "shards", amount)
 
 
 func _add_crystals(state: Dictionary, amount: int) -> void:
@@ -1615,6 +1908,7 @@ func _trigger_fever(state: Dictionary, now: float, events: Dictionary) -> void:
 	state.fever_end = now + fever_duration(state)
 	state.fever_meter = 0.0
 	state.stats.fevers_triggered = int(state.stats.fevers_triggered) + 1
+	_eternal_challenge_add(state, "fevers", 1)
 	if state.daily is Dictionary:
 		state.daily.fevers = int(state.daily.get("fevers", 0)) + 1
 	events.fever_started = true
@@ -1667,6 +1961,15 @@ func _break_block(state: Dictionary, now: float, rng: RandomNumberGenerator, eve
 	state.stats.blocks_broken = int(state.stats.blocks_broken) + 1
 	state.daily.blocks = int(state.daily.get("blocks", 0)) + 1
 	pb.blocks_broken = int(pb.blocks_broken) + 1
+	if state.get("biome_mastery", null) is Array and b < state.biome_mastery.size():
+		var bm: Dictionary = state.biome_mastery[b]
+		bm.blocks = int(bm.get("blocks", 0)) + 1
+		if kind == "boss":
+			bm.bosses = int(bm.get("bosses", 0)) + 1
+	if kind == "boss":
+		_eternal_challenge_add(state, "bosses", 1)
+	if int(d) >= 1:
+		_eternal_challenge_add(state, "depth_blocks", 1)
 
 	# Découvertes du codex.
 	var ore_id := String(block.get("ore_id", ""))
@@ -1778,7 +2081,7 @@ func _break_block(state: Dictionary, now: float, rng: RandomNumberGenerator, eve
 	events["boss_spawned"] = String(next_block.kind) == "boss"
 
 	if not bool(events.get("fever_active", false)):
-		state.fever_meter = minf(100.0, float(state.fever_meter) + GameData.FEVER_BREAK_GAIN)
+		state.fever_meter = minf(100.0, float(state.fever_meter) + GameData.FEVER_BREAK_GAIN * etern_challenge_fever_gain_mult(state))
 		_check_fever(state, now, events)
 
 	_maybe_start_event(state, now, rng, events)
@@ -1926,7 +2229,7 @@ func tap(state: Dictionary, now: float, rng: RandomNumberGenerator = null) -> Di
 	else:
 		_update_boss_phase(block, events)
 		if not active_fever:
-			state.fever_meter = minf(100.0, float(state.fever_meter) + GameData.FEVER_HIT_GAIN)
+			state.fever_meter = minf(100.0, float(state.fever_meter) + GameData.FEVER_HIT_GAIN * etern_challenge_fever_gain_mult(state))
 			_check_fever(state, now, events)
 		events["block_hp"] = float(state.block.hp)
 	return events
@@ -2028,7 +2331,7 @@ func _auto_strike(state: Dictionary, now: float, rng: RandomNumberGenerator, sou
 	else:
 		_update_boss_phase(block, events)
 		if not active_fever:
-			state.fever_meter = minf(100.0, float(state.fever_meter) + (GameData.FEVER_AUTO_HIT_GAIN if not is_drill else 2.0))
+			state.fever_meter = minf(100.0, float(state.fever_meter) + (GameData.FEVER_AUTO_HIT_GAIN if not is_drill else 2.0) * etern_challenge_fever_gain_mult(state))
 			_check_fever(state, now, events)
 		events["block_hp"] = float(state.block.hp)
 	return events
@@ -2506,7 +2809,7 @@ func prestige(state: Dictionary) -> int:
 	state.stardust = int(state.stardust) + reward
 	state.stats.prestiges = int(state.stats.prestiges) + 1
 	state.stats.stardust_earned = int(state.stats.stardust_earned) + reward
-	state.block = _make_block(0, "normal", int(state.block_serial), 0)
+	state.block = _make_block(0, "normal", int(state.block_serial), 0, false, state)
 	state.block_serial = int(state.block_serial) + 1
 	return reward
 
@@ -2740,6 +3043,10 @@ func has_any_claim(state: Dictionary, today: String, yesterday: String) -> bool:
 	if blessing_preview(state, today, yesterday).claimable:
 		return true
 	if is_challenge_claimable(state):
+		return true
+	if can_claim_any_eternal_challenge(state):
+		return true
+	if can_claim_any_mastery(state):
 		return true
 	var ids: Array = state.quests.get("ids", [])
 	for i in ids.size():
@@ -3281,6 +3588,8 @@ func expedition_reward_scale(state: Dictionary, difficulty_idx: int, active: Dic
 		scale *= 1.15
 	if not active.is_empty():
 		scale *= float(_expedition_buff_mods(state, active).reward_mult)
+	if eternal_challenge_active_id(state) == "odyssee":
+		scale *= 1.30
 	return scale
 
 
@@ -3349,6 +3658,8 @@ func _expedition_enter_room(state: Dictionary, index: int) -> void:
 	var hp := base_hp * factor * float(diff.hp_mult)
 	if kind in ["guardian", "boss"]:
 		hp *= float(mods.boss_hp_mult)
+	if eternal_challenge_active_id(state) == "odyssee":
+		hp *= 1.20
 	hp = maxf(1.0, ceil(hp))
 	active.hp = hp
 	active.max_hp = hp
@@ -3413,6 +3724,7 @@ func _expedition_clear_room(state: Dictionary) -> Dictionary:
 		exp_state.wins = int(exp_state.get("wins", 0)) + 1
 		exp_state.active = {}
 		state.stats.expeditions_completed = int(state.stats.get("expeditions_completed", 0)) + 1
+		_eternal_challenge_add(state, "expeditions", 1)
 		return {"completed": true, "index": idx, "total": total, "kind": kind, "loot": loot}
 	var r_gain := maxi(1, int(round((2.0 + float(diff_idx)) * scale)))
 	var c_gain := 0
@@ -3524,6 +3836,10 @@ func recommended_action(state: Dictionary) -> String:
 		if String(active.get("phase", "")) == "buff":
 			return "Choisis un bonus temporaire pour poursuivre ton expédition."
 		return "Ton expédition attend tes frappes dans l'onglet Défis."
+	if can_claim_any_eternal_challenge(state):
+		return "Un défi éternel est prêt à être réclamé dans l'onglet Défis."
+	if can_claim_any_mastery(state):
+		return "Un palier de maîtrise de sanctuaire est prêt à être réclamé."
 	if can_unlock_any_biome(state):
 		return "Un nouveau sanctuaire est accessible sur la carte."
 	if can_buy_any_upgrade(state):

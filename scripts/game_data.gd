@@ -37,6 +37,32 @@ const CHALLENGE_KINDS := [
 	{"id": "moisson", "title": "Moisson de l'ère", "desc": "Gagner %s éclats dans l'ère en cours.", "icon": "crystal", "color": "#FFD36A"},
 	{"id": "cadence", "title": "Cadence hors-ligne", "desc": "Atteindre %s éclats/s en production hors-ligne.", "icon": "moon", "color": "#5FF3E0"},
 ]
+# Défis éternels à modificateurs : un défi actif à la fois, objectif et récompenses croissants par rang.
+const ETERNAL_CHALLENGE_MAX_RANK := 20
+const ETERNAL_CHALLENGE_TARGET_GROWTH := 1.8
+const ETERNAL_CHALLENGE_REWARD_GROWTH := 1.55
+const ETERNAL_CHALLENGES := [
+	{"id": "fureur", "name": "Marée de Ruée", "icon": "flame", "color": "#FFB86B", "metric": "fevers",
+		"desc": "Déclencher %s Ruées pendant le défi.", "modifier": "Ruée brève : la jauge se remplit 50 % plus vite, mais la Ruée dure 3 s de moins.",
+		"target": 3, "cores": 8, "research": 200, "crystals": 1},
+	{"id": "chasse", "name": "Chasse aux gardiens", "icon": "crown", "color": "#FF9E7A", "metric": "bosses",
+		"desc": "Vaincre %s gardiens pendant le défi.", "modifier": "Gardiens renforcés : leurs PV augmentent de 30 %.",
+		"target": 5, "cores": 10, "research": 240, "crystals": 1},
+	{"id": "disette", "name": "Serment de disette", "icon": "bolt", "color": "#5FF3E0", "metric": "shards",
+		"desc": "Gagner %s éclats pendant le défi.", "modifier": "Énergie fragile : capacité énergétique −20 %, mais éclats gagnés ×1,25.",
+		"target": 300000, "cores": 10, "research": 260, "crystals": 1},
+	{"id": "profondeur", "name": "Descente sans filet", "icon": "depth", "color": "#B8A4FF", "metric": "depth_blocks",
+		"desc": "Briser %s blocs dans les profondeurs (Prof. 1 ou plus).", "modifier": "Profondeurs hostiles : armure +10 points et butin ×1,20.",
+		"target": 40, "cores": 12, "research": 280, "crystals": 2},
+	{"id": "odyssee", "name": "Odyssée de la Faille", "icon": "boussole", "color": "#FF7D8A", "metric": "expeditions",
+		"desc": "Terminer %s expédition de la Faille pendant le défi.", "modifier": "Expéditions exigeantes : PV des salles +20 %, récompenses ×1,30.",
+		"target": 1, "cores": 16, "research": 360, "crystals": 2},
+]
+# Maîtrise par biome : points permanents (blocs + gardiens), paliers et bonus par sanctuaire.
+const BIOME_MASTERY_THRESHOLDS := [25, 90, 240, 600, 1400]
+const BIOME_MASTERY_BOSS_POINTS := 20
+const BIOME_MASTERY_BONUS_PER_TIER := 0.03
+const BIOME_MASTERY_MAX_TIER := 5
 # Poussière stellaire : puits permanent ouvert quand constellations et sceaux sont complets.
 const STARDUST_WELL_BASE_COST := 8
 const STARDUST_WELL_COST_GROWTH := 1.32
@@ -727,6 +753,10 @@ const BLESSING_CRYSTALS := [1, 1, 2, 2, 3, 3, 5]
 
 static func biome(idx: int) -> Dictionary:
 	return BIOMES[clampi(idx, 0, BIOMES.size() - 1)]
+
+
+static func eternal_challenge(id: String) -> Dictionary:
+	return find_def(ETERNAL_CHALLENGES, id)
 
 
 static func find_def(list: Array, id: String) -> Dictionary:

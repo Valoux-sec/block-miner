@@ -29,9 +29,11 @@ Captures réelles du jeu en portrait 1080 × 1920, générées hors écran par `
 | `16c_quests_expeditions.png` | Défis : panneau Expéditions de la Faille déverrouillées (victoires, accès aux difficultés) |
 | `16d_expedition_modale.png` | Modale d'expédition : choix de la difficulté et des récompenses |
 | `16e_expedition_salle.png` | Expédition en cours : salle, action « Frapper la salle » et journal |
+| `16f_quests_defis_eternels.png` | Défis : section Défis éternels à modificateurs (défi actif, rangs, modificateurs, récompenses) |
 | `17_quests_chroniques.png` | Défis : chroniques de l'empire |
 | `18_quests_exploits.png` | Défis : exploits |
 | `19_biomes_haut.png` | Modale Sanctuaires & Profondeurs (haut) |
+| `19b_biomes_maitrise.png` | Modale Sanctuaires : panneau de maîtrise de l'Aube (paliers, progression, bonus permanent, récompense) |
 | `21_biomes_faille.png` | Modale Sanctuaires : Faille scellée, sceau requis |
 | `22_mine_faille.png` | HUD Mine dans la Faille Primordiale (nom long) |
 | `23_biomes_faille_debloquee.png` | Modale Sanctuaires : Faille déverrouillée et profondeurs |
@@ -48,4 +50,4 @@ godot --path . res://scenes/capture.tscn
 BM_CAPTURE_DIR=/chemin/sortie godot --path . res://scenes/capture.tscn
 ```
 
-Le script `scripts/tests/capture.gd` produit 39 images : les 33 ci-dessus, plus 6 autres vues de contrôle (bas des installations, branche Énergie, Ambre du codex, profondeurs de l'Aube, zones sûres sur Empire et Défis). Les 8 captures V3 (`01b`, `05c`, `06b`, `06c`, `13b`, `16c`, `16d`, `16e`) ont été ajoutées pour cette refonte ; elles supposent un écran de 1080 × 1920 et ne remplacent pas une vérification sur appareil réel.
+Le script `scripts/tests/capture.gd` produit 41 images : les 35 ci-dessus, plus 6 autres vues de contrôle (bas des installations, branche Énergie, Ambre du codex, profondeurs de l'Aube, zones sûres sur Empire et Défis). Les 10 captures V3 (`01b`, `05c`, `06b`, `06c`, `13b`, `16c`, `16d`, `16e`, `16f`, `19b`) ont été ajoutées pour cette refonte ; elles supposent un écran de 1080 × 1920 et ne remplacent pas une vérification sur appareil réel.

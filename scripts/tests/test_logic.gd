@@ -84,6 +84,8 @@ func _initialize() -> void:
 	_test_v3_eternal_specs()
 	_test_v3_offline_coherence()
 	_test_v3_migration()
+	_test_biome_mastery()
+	_test_eternal_challenges()
 	_test_balance_progression()
 
 	print("\nRÉSULTAT LOGIQUE: %d réussis, %d échoués" % [_passed, _failed])
@@ -1882,6 +1884,168 @@ func _test_v3_migration() -> void:
 	var stock_s := _fresh(0.0)
 	stock_s.ore_stock[ore_id] = 12
 	_check(logic.recommended_action(stock_s).contains("atelier"), "recommandation : recette d'atelier disponible signalée")
+
+
+func _test_biome_mastery() -> void:
+	print("• Maîtrise par biome")
+	var s := _fresh(0.0)
+	var m0: Dictionary = logic.mastery_info(s, 0)
+	_check(int(m0.tier) == 0 and int(m0.points) == 0 and not bool(m0.claimable) and _near(float(m0.bonus_pct), 0.0) and not bool(logic.claim_biome_mastery(s, 0).get("ok", false)), "maîtrise initiale vide et non réclamable")
+	var shards0: float = logic.shards_multiplier(s)
+	var research0: int = logic.research_break_gain(s, 0, 0)
+	s.biome_mastery[0].blocks = 20
+	s.biome_mastery[0].bosses = 1
+	var m1: Dictionary = logic.mastery_info(s, 0)
+	_check(int(m1.points) == 40 and bool(m1.claimable) and int(m1.cores) == 2 and int(m1.crystals) == 2 and int(m1.research) == 40, "points de maîtrise (blocs + gardiens) et premier palier prêt")
+	var c0 := int(s.crystals)
+	var core0 := int(s.cores)
+	var res0 := int(s.research)
+	var claim: Dictionary = logic.claim_biome_mastery(s, 0)
+	_check(bool(claim.ok) and int(claim.tier) == 1 and logic.mastery_tier(s, 0) == 1 and int(s.crystals) == c0 + 2 and int(s.cores) == core0 + 2 and int(s.research) == res0 + 40, "palier de maîtrise réclamé : récompenses créditées")
+	_check(_near(logic.shards_multiplier(s), shards0 * 1.03) and int(logic.research_break_gain(s, 0, 0)) >= research0 and _near(float(logic.mastery_info(s, 0).bonus_pct), 3.0), "bonus de maîtrise : +3 % éclats et Savoir par palier")
+	_check(not bool(logic.claim_biome_mastery(s, 0).get("ok", false)) and int(logic.mastery_info(s, 0).threshold) == 90, "palier suivant verrouillé avant le nouveau seuil")
+	var ceiled: Dictionary = logic.mastery_info(s, 0)
+	_check(int(ceiled.tier) == 1 and int(ceiled.threshold) == 90, "seuil du deuxième palier affiché")
+	s.biomes_unlocked[1] = true
+	s.biome_mastery[1] = {"blocks": int(DataScript.BIOME_MASTERY_THRESHOLDS[4]) + 5, "bosses": 0, "tier": 4}
+	var m2: Dictionary = logic.mastery_info(s, 1)
+	_check(bool(m2.claimable) and int(m2.cores) == 11 and int(m2.crystals) == 6 and logic.claim_biome_mastery(s, 1).ok and logic.mastery_tier(s, 1) == 5, "dernier palier d'un sanctuaire réclamé")
+	var m3: Dictionary = logic.mastery_info(s, 1)
+	_check(bool(m3.maxed) and not bool(m3.claimable) and _near(float(m3.bonus_pct), 15.0) and logic.total_mastery_tiers(s) == 6, "maîtrise maximale : +15 % et total des paliers")
+	# Croissance réelle : briser un filon et un gardien alimente la maîtrise permanente.
+	var g := _fresh(1000.0)
+	g.block = logic._make_block(0, "normal", 0, 0, false, g)
+	g.block.hp = 1.0
+	logic.tap(g, 1000.0, rng)
+	_check(int(g.biome_mastery[0].blocks) == 1 and int(g.biome_mastery[0].bosses) == 0, "briser un filon augmente la maîtrise du sanctuaire")
+	g.block = logic._make_block(0, "boss", 1, 0, false, g)
+	g.block.hp = 1.0
+	logic.tap(g, 1001.0, rng)
+	_check(int(g.biome_mastery[0].blocks) == 2 and int(g.biome_mastery[0].bosses) == 1, "vaincre un gardien ajoute des points de maîtrise")
+	g.biome_mastery[0].blocks = 30
+	logic.claim_biome_mastery(g, 0)
+	g.run_shards_earned = logic.prestige_threshold(g)
+	logic.prestige(g)
+	_check(logic.mastery_tier(g, 0) == 1 and int(g.biome_mastery[0].blocks) == 30 and logic.biome_mastery_bonus(g, 0) > 1.0, "la maîtrise par biome est conservée à la Renaissance")
+	var saved: Dictionary = logic.sanitize_state(JSON.parse_string(JSON.stringify(g)))
+	_check(logic.mastery_tier(saved, 0) == 1 and int(saved.biome_mastery[0].bosses) == 1 and int(saved.biome_mastery[0].blocks) == 30, "maîtrise relue depuis la sauvegarde JSON")
+	var hostile: Dictionary = logic.sanitize_state({"version": 3, "biome_mastery": [{"blocks": "bad", "bosses": -4, "tier": 99}, "bad", {}]})
+	_check(int(hostile.biome_mastery[0].tier) == 5 and int(hostile.biome_mastery[0].blocks) == 0 and int(hostile.biome_mastery[0].bosses) == 0 and hostile.biome_mastery.size() == DataScript.BIOMES.size(), "maîtrise corrompue assainie et bornée")
+	var v2: Dictionary = logic.sanitize_state({"version": 2, "shards": 50})
+	_check(v2.biome_mastery.size() == DataScript.BIOMES.size() and logic.mastery_tier(v2, 0) == 0 and not logic.can_claim_any_mastery(v2), "maîtrise initialisée sur une sauvegarde v2")
+
+
+func _test_eternal_challenges() -> void:
+	print("• Défis éternels à modificateurs")
+	var s := _fresh(0.0)
+	var info0: Dictionary = logic.eternal_challenge_info(s, "fureur")
+	_check(bool(info0.locked) and not bool(info0.claimable) and not logic.start_eternal_challenge(s, "fureur") and not bool(logic.claim_eternal_challenge(s).get("ok", false)), "défis éternels verrouillés avant l'Éveil de la Faille")
+	s.seals["eveil_faille"] = 1
+	s.biomes_unlocked[5] = true
+	_check(DataScript.ETERNAL_CHALLENGES.size() >= 5 and logic.start_eternal_challenge(s, "fureur") and logic.eternal_challenge_active_id(s) == "fureur", "défi éternel lancé après l'Éveil de la Faille")
+	_check(not logic.start_eternal_challenge(s, "chasse") and logic.eternal_challenge_active_id(s) == "fureur", "un seul défi éternel actif à la fois")
+	_check(_near(logic.fever_duration(s), DataScript.FEVER_DURATION - 3.0) and _near(logic.etern_challenge_fever_gain_mult(s), 1.5), "modificateur Marée de Ruée : Ruée plus brève et jauge accélérée")
+	var ev_f: Dictionary = {}
+	for i in 3:
+		s.fever_end = 0.0
+		logic._trigger_fever(s, 100.0 + float(i), ev_f)
+	var f_info: Dictionary = logic.eternal_challenge_info(s, "fureur")
+	_check(int(f_info.value) == 3 and bool(f_info.claimable) and int(f_info.target) == 3, "objectif Marée de Ruée suivi et prêt")
+	var core0 := int(s.cores)
+	var res0 := int(s.research)
+	var cry0 := int(s.crystals)
+	var cr: Dictionary = logic.claim_eternal_challenge(s)
+	_check(bool(cr.ok) and String(cr.id) == "fureur" and logic.eternal_challenge_active_id(s) == "" and int(s.cores) == core0 + 8 and int(s.research) == res0 + 200 and int(s.crystals) == cry0 + 1 and logic.eternal_challenge_rank(s, "fureur") == 1 and int(s.stats.eternal_challenges_done) == 1, "défi éternel réclamé : récompenses et rang suivant")
+	var next_info: Dictionary = logic.eternal_challenge_info(s, "fureur")
+	_check(int(next_info.rank) == 1 and int(next_info.target) == 6 and int(next_info.cores) == 13 and int(next_info.research) == 310 and int(next_info.crystals) == 2, "objectif et récompenses croissants au rang suivant")
+	logic.start_eternal_challenge(s, "fureur")
+	logic._eternal_challenge_add(s, "fevers", 1)
+	_check(int(logic.eternal_challenge_info(s, "fureur").value) == 1 and logic.abandon_eternal_challenge(s) and logic.eternal_challenge_active_id(s) == "" and int(s.eternal_challenges.abandoned) == 1 and logic.eternal_challenge_rank(s, "fureur") == 1, "abandon d'un défi éternel sans perdre le rang")
+	# Chasse aux gardiens : PV des gardiens +30 % et progression des gardiens.
+	var c := _fresh(2000.0)
+	c.seals["eveil_faille"] = 1
+	c.biomes_unlocked[5] = true
+	var neutral_boss: Dictionary = logic._make_block(0, "boss", 1, 0, false, c)
+	logic.start_eternal_challenge(c, "chasse")
+	var hunt_boss: Dictionary = logic._make_block(0, "boss", 1, 0, false, c)
+	_check(_near(float(hunt_boss.max_hp), float(neutral_boss.max_hp) * 1.3), "modificateur Chasse aux gardiens : PV +30 %")
+	c.block = hunt_boss
+	c.block.hp = 1.0
+	logic.tap(c, 2000.0, rng)
+	_check(int(logic.eternal_challenge_info(c, "chasse").value) == 1, "gardiens vaincus comptés dans Chasse aux gardiens")
+	# Serment de disette : capacité -20 %, éclats +25 %.
+	var d := _fresh(3000.0)
+	d.seals["eveil_faille"] = 1
+	d.biomes_unlocked[5] = true
+	d.machines["reactor"] = 10
+	var cap_neutral: float = logic.power_capacity(d)
+	var sh_neutral: float = logic.shards_multiplier(d)
+	logic.start_eternal_challenge(d, "disette")
+	_check(_near(logic.power_capacity(d), cap_neutral * 0.8) and _near(logic.shards_multiplier(d), sh_neutral * 1.25), "modificateur Serment de disette : capacité -20 % et éclats +25 %")
+	var sh_before := int(d.shards)
+	logic._add_shards(d, 1000)
+	_check(int(d.shards) == sh_before + 1000 and int(logic.eternal_challenge_info(d, "disette").value) == 1000, "éclats gagnés comptés dans Serment de disette")
+	logic.abandon_eternal_challenge(d)
+	# Descente sans filet : armure +10 et butin +20 % en profondeur, comptage des blocs profonds.
+	var p := _fresh(4000.0)
+	p.seals["eveil_faille"] = 1
+	p.biomes_unlocked[5] = true
+	var deep_neutral: Dictionary = logic._make_block(0, "normal", 1, 1, false, p)
+	logic.start_eternal_challenge(p, "profondeur")
+	var deep_ch: Dictionary = logic._make_block(0, "normal", 1, 1, false, p)
+	var shallow_ch: Dictionary = logic._make_block(0, "normal", 1, 0, false, p)
+	_check(_near(float(deep_ch.armor), float(deep_neutral.armor) + 0.10) and _near(float(deep_ch.reward), float(deep_neutral.reward) * 1.2) and _near(float(shallow_ch.armor), 0.0), "modificateur Descente sans filet : armure +10 et butin +20 % en profondeur seulement")
+	p.block = deep_ch
+	p.block.hp = 1.0
+	logic.tap(p, 4000.0, rng)
+	_check(int(logic.eternal_challenge_info(p, "profondeur").value) == 1, "blocs des profondeurs comptés dans Descente sans filet")
+	logic.abandon_eternal_challenge(p)
+	# Odyssée de la Faille : récompenses +30 %, PV +20 %, progression à la victoire.
+	var o := _fresh(5000.0)
+	o.seals["eveil_faille"] = 1
+	o.biomes_unlocked[5] = true
+	var scale_neutral: float = logic.expedition_reward_scale(o, 0, {})
+	var hp_neutral: float = float(logic._make_block(0, "normal", 1, 0, false, o).max_hp)
+	logic.start_eternal_challenge(o, "odyssee")
+	_check(_near(logic.expedition_reward_scale(o, 0, {}), scale_neutral * 1.3), "modificateur Odyssée : récompenses d'expédition +30 %")
+	_check(logic.expedition_start(o, 0, 42), "expédition lancée pendant Odyssée")
+	var steps := 0
+	while not logic.expedition_active(o).is_empty() and steps < 200:
+		steps += 1
+		var act: Dictionary = logic.expedition_active(o)
+		if String(act.phase) == "buff":
+			logic.expedition_choose_buff(o, 0)
+		else:
+			logic.expedition_strike(o, rng, 0.0)
+	_check(steps < 200 and logic.expedition_wins(o) == 1 and int(logic.eternal_challenge_info(o, "odyssee").value) == 1 and bool(logic.eternal_challenge_info(o, "odyssee").claimable), "expédition terminée comptée dans Odyssée de la Faille")
+	# Récompense finale d'expédition avec Odyssée : le butin est supérieur à la même expédition sans défi.
+	var o_neutral := _fresh(5000.0)
+	o_neutral.seals["eveil_faille"] = 1
+	o_neutral.biomes_unlocked[5] = true
+	logic.expedition_start(o_neutral, 0, 42)
+	var ns := 0
+	while not logic.expedition_active(o_neutral).is_empty() and ns < 200:
+		ns += 1
+		var na: Dictionary = logic.expedition_active(o_neutral)
+		if String(na.phase) == "buff":
+			logic.expedition_choose_buff(o_neutral, 0)
+		else:
+			logic.expedition_strike(o_neutral, rng, 0.0)
+	_check(int(o.research) > int(o_neutral.research) and steps > ns, "Odyssée : ennemis plus résistants et butin plus riche")
+	var cl: Dictionary = logic.claim_eternal_challenge(o)
+	_check(bool(cl.ok) and int(cl.crystals) == 2 and logic.eternal_challenge_rank(o, "odyssee") == 1, "Odyssée réclamée")
+	# Sauvegarde, assainissement et conservation à la Renaissance.
+	var saved: Dictionary = logic.sanitize_state(JSON.parse_string(JSON.stringify(c)))
+	_check(String(saved.eternal_challenges.active.id) == "chasse" and int(saved.eternal_challenges.active.value) == 1, "défi éternel actif relu depuis la sauvegarde JSON")
+	var hostile: Dictionary = logic.sanitize_state({"version": 3, "seals": {"eveil_faille": 1}, "eternal_challenges": {"active": {"id": "inconnu", "value": -9}, "ranks": {"fureur": 999, "chasse": "bad"}, "done": "x"}})
+	_check(logic.eternal_challenge_active_id(hostile) == "" and logic.eternal_challenge_rank(hostile, "fureur") == DataScript.ETERNAL_CHALLENGE_MAX_RANK and logic.eternal_challenge_rank(hostile, "chasse") == 0 and int(hostile.eternal_challenges.done) == 0, "défis éternels corrompus assainis et bornés")
+	var locked_active: Dictionary = logic.sanitize_state({"version": 3, "eternal_challenges": {"active": {"id": "chasse", "value": 2, "rank": 0}}})
+	_check(logic.eternal_challenge_active_id(locked_active) == "", "défi actif effacé si l'Éveil de la Faille manque")
+	var locked := _fresh(0.0)
+	locked.eternal_challenges.active = {"id": "chasse", "value": 2.0, "rank": 0}
+	locked.run_shards_earned = logic.prestige_threshold(locked)
+	logic.prestige(locked)
+	_check(logic.eternal_challenge_active_id(locked) == "chasse" and int(locked.eternal_challenges.active.value) == 2, "défi éternel actif conservé à la Renaissance")
 
 
 func _test_balance_progression() -> void:

@@ -410,6 +410,38 @@ func claim_challenge() -> Dictionary:
 	return res
 
 
+func claim_biome_mastery(biome_idx: int) -> Dictionary:
+	var res: Dictionary = logic.claim_biome_mastery(state, biome_idx)
+	if bool(res.get("ok", false)):
+		_mark_changed()
+		persist()
+	return res
+
+
+func start_eternal_challenge(id: String) -> bool:
+	if logic.start_eternal_challenge(state, id):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func claim_eternal_challenge() -> Dictionary:
+	var res: Dictionary = logic.claim_eternal_challenge(state)
+	if bool(res.get("ok", false)):
+		_mark_changed()
+		persist()
+	return res
+
+
+func abandon_eternal_challenge() -> bool:
+	if logic.abandon_eternal_challenge(state):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
 func prestige() -> int:
 	var reward := logic.prestige(state)
 	if reward > 0:

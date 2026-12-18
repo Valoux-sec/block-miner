@@ -1068,6 +1068,10 @@ static func _append_dashboard_section(v: VBoxContainer, state: Dictionary) -> vo
 	row2.add_child(_mini_stat("Niveaux techs", str(logic.techs_total(state)), C_TEAL))
 	row2.add_child(_mini_stat("Niveaux machines", str(logic.machines_total(state)), C_VIOLET))
 	row2.add_child(_mini_stat("Expéditions", str(logic.expedition_wins(state)) if logic.expeditions_unlocked(state) else "—", C_CORAL))
+	var row3 := UiKit.make_row(8)
+	v.add_child(row3)
+	row3.add_child(_mini_stat("Maîtrise", "%d / %d" % [logic.total_mastery_tiers(state), GameData.BIOMES.size() * GameData.BIOME_MASTERY_MAX_TIER], C_GOLD))
+	row3.add_child(_mini_stat("Défis éternels", str(logic.eternal_challenges_done(state)) if logic.challenges_unlocked(state) else "—", C_CORAL))
 	v.add_child(_tip_card("info", "Prochaine étape : " + logic.recommended_action(state), C_GOLD))
 
 
@@ -1253,7 +1257,7 @@ static func build_expedition_content(state: Dictionary, on_start: Callable, on_s
 	return v
 
 
-static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable(), on_claim_challenge: Callable = Callable(), on_expedition_open: Callable = Callable()) -> Control:
+static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable(), on_claim_challenge: Callable = Callable(), on_expedition_open: Callable = Callable(), on_start_eternal: Callable = Callable(), on_claim_eternal: Callable = Callable(), on_abandon_eternal: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("DÉFIS DE L'AUBE", "Défis", "Des objectifs quotidiens, un rituel et des exploits pour transformer chaque session en récompense.", C_TEAL)
 	var scroll: ScrollContainer = parts[0]
@@ -1351,6 +1355,7 @@ static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_b
 
 	_append_expeditions_section(v, state, on_expedition_open)
 	_append_rendement_section(v, state, on_claim_challenge)
+	_append_eternal_challenges_section(v, state, on_start_eternal, on_claim_eternal, on_abandon_eternal)
 
 	# Chroniques de l'empire : objectifs permanents.
 	var m_done := 0
@@ -1651,11 +1656,95 @@ static func _append_rendement_section(v: VBoxContainer, state: Dictionary, on_cl
 		v.add_child(UiKit.make_label("Palier suivant : %s  •  %s" % [String(ch_next.title), String(ch_next.desc)], 27, C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 
 
+static func _append_eternal_challenges_section(v: VBoxContainer, state: Dictionary, on_start: Callable, on_claim: Callable, on_abandon: Callable) -> void:
+	var logic = Game.logic
+	v.add_child(_section_title("DÉFIS ÉTERNELS À MODIFICATEURS", C_CORAL.lightened(0.15)))
+	v.add_child(UiKit.make_label("Un seul défi actif à la fois. Chaque défi applique un modificateur pendant sa durée ; termine l'objectif puis réclame la récompense. Chaque rang augmente l'objectif et les gains. Hors-ligne, seul Serment de disette progresse (éclats gagnés).", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	if not logic.challenges_unlocked(state):
+		_append_locked_card(v, "Défis éternels verrouillés", "Grave le sceau de l'Éveil de la Faille pour ouvrir les défis éternels à modificateurs.")
+		return
+	var active_id: String = logic.eternal_challenge_active_id(state)
+	for def in GameData.ETERNAL_CHALLENGES:
+		var id := String(def.id)
+		var info: Dictionary = logic.eternal_challenge_info(state, id)
+		var col := Color(String(info.color))
+		var is_active := bool(info.active)
+		var claimable := bool(info.claimable)
+		var maxed := bool(info.maxed)
+		var card := UiKit.make_panel(UiKit.card_hi_box(Color(col, 0.5), 22, 14) if claimable or is_active else UiKit.card_box(22, 14))
+		var ccol := UiKit.make_col(8)
+		card.add_child(ccol)
+		var row := UiKit.make_row(14)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		ccol.add_child(row)
+		var badge := UiKit.make_badge(String(info.icon), col if not maxed else C_GREEN, 60.0)
+		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(badge)
+		var body := UiKit.make_col(2)
+		body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		body.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(body)
+		var head := UiKit.make_row(8)
+		body.add_child(head)
+		var nl := UiKit.make_label(String(info.name), 31, C_TEXT if not maxed else C_GREEN, "bold")
+		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(nl)
+		head.add_child(UiKit.make_pill("Rang %d" % (int(info.rank) + 1) if not maxed else "Rang max", col if not maxed else C_GREEN, 22))
+		if is_active:
+			head.add_child(UiKit.make_pill("Actif", C_TEAL, 22))
+		body.add_child(UiKit.make_label(String(info.desc), 25, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+		body.add_child(UiKit.make_label("Modificateur : " + String(info.modifier), 24, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		var rew := "+%s noyaux  •  +%s savoir  •  +%s cristal%s" % [GameData.format_number(int(info.cores)), GameData.format_number(int(info.research)), GameData.format_number(int(info.crystals)), "s" if int(info.crystals) > 1 else ""]
+		body.add_child(UiKit.make_label(rew, 24, col.lightened(0.22), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		if is_active:
+			var prow := UiKit.make_row(10)
+			ccol.add_child(prow)
+			var bar := UiKit.make_bar(float(info.ratio), 1.0, col, 14.0)
+			bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			prow.add_child(bar)
+			var prog := UiKit.make_label("%s / %s" % [GameData.format_number(int(info.value)), GameData.format_number(int(info.target))], 25, col.lightened(0.25), "num")
+			prog.size_flags_horizontal = Control.SIZE_SHRINK_END
+			prow.add_child(prog)
+		var action := UiKit.make_col(4)
+		action.custom_minimum_size.x = 224.0
+		action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(action)
+		if maxed:
+			var mp := UiKit.make_pill("Rang max", C_GREEN, 24)
+			mp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			action.add_child(mp)
+		elif claimable:
+			var cbtn := UiKit.make_button("Réclamer", "primary", 224.0, 30, UiKit.TOUCH_MIN)
+			cbtn.accessibility_name = "Défi éternel " + String(info.name)
+			cbtn.set_meta("focus_id", "eternal_claim_" + id)
+			if on_claim.is_valid():
+				cbtn.pressed.connect(on_claim)
+			action.add_child(cbtn)
+		elif is_active:
+			var abtn := UiKit.make_button("Abandonner", "danger", 224.0, 28, UiKit.TOUCH_MIN)
+			abtn.accessibility_name = "Abandonner le défi éternel " + String(info.name)
+			abtn.set_meta("focus_id", "eternal_abandon_" + id)
+			if on_abandon.is_valid():
+				abtn.pressed.connect(on_abandon)
+			action.add_child(abtn)
+		else:
+			var sbtn := UiKit.make_button("Lancer", "secondary" if active_id != "" else "primary", 224.0, 30, UiKit.TOUCH_MIN)
+			sbtn.accessibility_name = "Lancer le défi éternel " + String(info.name)
+			sbtn.set_meta("focus_id", "eternal_start_" + id)
+			sbtn.disabled = active_id != ""
+			if on_start.is_valid():
+				sbtn.pressed.connect(on_start.bind(id))
+			action.add_child(sbtn)
+			if active_id != "":
+				action.add_child(UiKit.make_label("Un défi à la fois", 22, C_MUTED, "semi", HORIZONTAL_ALIGNMENT_CENTER))
+		v.add_child(card)
+
+
 # ---------------------------------------------------------------------------
 # CARTE DES SANCTUAIRES (contenu de modale)
 # ---------------------------------------------------------------------------
 
-static func make_biome_list(state: Dictionary, on_unlock: Callable, on_travel: Callable, on_unlock_depth: Callable = Callable(), on_travel_depth: Callable = Callable()) -> VBoxContainer:
+static func make_biome_list(state: Dictionary, on_unlock: Callable, on_travel: Callable, on_unlock_depth: Callable = Callable(), on_travel_depth: Callable = Callable(), on_claim_mastery: Callable = Callable()) -> VBoxContainer:
 	var logic = Game.logic
 	var v := UiKit.make_col(16)
 	for idx in GameData.BIOMES.size():
@@ -1725,6 +1814,54 @@ static func make_biome_list(state: Dictionary, on_unlock: Callable, on_travel: C
 			unlock_btn.pressed.connect(on_unlock.bind(idx))
 			action.add_child(unlock_btn)
 		v.add_child(card)
+		var minfo: Dictionary = logic.mastery_info(state, idx)
+		if unlocked or int(minfo.points) > 0 or bool(minfo.claimable):
+			var mcol := Color(String(minfo.color))
+			var mcard := UiKit.make_panel(UiKit.box(Color(mcol, 0.10), 20, Color(mcol, 0.38), 2, 18, 10))
+			var mrow := UiKit.make_row(14)
+			mrow.alignment = BoxContainer.ALIGNMENT_CENTER
+			mcard.add_child(mrow)
+			var mbadge := UiKit.make_badge("star", mcol if not bool(minfo.maxed) else C_GREEN, 48.0)
+			mbadge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			mrow.add_child(mbadge)
+			var mbody := UiKit.make_col(2)
+			mbody.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			mbody.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			mrow.add_child(mbody)
+			var mhead := UiKit.make_row(8)
+			mbody.add_child(mhead)
+			var mname := UiKit.make_label("Maîtrise · %s" % String(minfo.name), 28, C_TEXT, "bold")
+			mname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			mhead.add_child(mname)
+			mhead.add_child(UiKit.make_pill("Palier %d / %d" % [int(minfo.tier), int(minfo.max_tier)], mcol if not bool(minfo.maxed) else C_GREEN, 22))
+			var mdesc := "Maîtrise maximale : +%d %% éclats et Savoir dans ce sanctuaire." % int(GameData.BIOME_MASTERY_MAX_TIER * GameData.BIOME_MASTERY_BONUS_PER_TIER * 100.0) if bool(minfo.maxed) else "Prochain palier à %s pts  •  bonus actuel +%s %% éclats et Savoir dans ce sanctuaire." % [GameData.format_number(int(minfo.threshold)), str(int(round(float(minfo.bonus_pct))))]
+			mbody.add_child(UiKit.make_label(mdesc, 24, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var mprow := UiKit.make_row(10)
+			mbody.add_child(mprow)
+			var mbar := UiKit.make_bar(float(minfo.ratio), 1.0, mcol, 12.0)
+			mbar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			mprow.add_child(mbar)
+			var mprog := UiKit.make_label(("%s pts cumulés" % GameData.format_number(int(minfo.points))) if bool(minfo.maxed) else ("%s / %s pts" % [GameData.format_number(int(minfo.points)), GameData.format_number(int(minfo.threshold))]), 24, mcol.lightened(0.25), "num")
+			mprog.size_flags_horizontal = Control.SIZE_SHRINK_END
+			mprow.add_child(mprog)
+			var mact := UiKit.make_col(4)
+			mact.custom_minimum_size.x = 208.0
+			mact.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			mrow.add_child(mact)
+			if bool(minfo.maxed):
+				var mmax := UiKit.make_pill("Max", C_GREEN, 24)
+				mmax.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+				mact.add_child(mmax)
+			else:
+				mact.add_child(UiKit.make_label("+%d noyaux • +%d cristaux\n+%s savoir" % [int(minfo.cores), int(minfo.crystals), GameData.format_number(int(minfo.research))], 20, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_CENTER, true))
+				var mbtn := UiKit.make_button("Réclamer", "primary" if bool(minfo.claimable) else "secondary", 208.0, 28, UiKit.TOUCH_MIN)
+				mbtn.accessibility_name = "Maîtrise " + String(minfo.name)
+				mbtn.set_meta("focus_id", "mastery_claim_%d" % idx)
+				mbtn.disabled = not bool(minfo.claimable)
+				if on_claim_mastery.is_valid():
+					mbtn.pressed.connect(on_claim_mastery.bind(idx))
+				mact.add_child(mbtn)
+			v.add_child(mcard)
 		if not unlocked:
 			continue
 		var wrap := MarginContainer.new()
