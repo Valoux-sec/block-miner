@@ -410,6 +410,21 @@ func _test_prestige() -> void:
 	_check(r2 == int(floor(3.0 * pow(5.0, 0.55))), "récompense croissante")
 	_check(logic.upgrade_level(s, "pickaxe") == 6 and logic.upgrade_level(s, "sentinel") == 2, "Héritage offre des niveaux de départ")
 	_check(int(s.stardust) == 3 + r2, "poussière cumulée")
+	# Plafonds anti-débordement (hautes Renaissances et machines de très haut niveau).
+	var hi := _fresh(0.0)
+	hi.stats.prestiges = 100
+	var th: int = logic.prestige_threshold(hi)
+	_check(th > 0 and th <= int(GameData.MAX_ECONOMY_VALUE), "seuil de Renaissance plafonné sans débordement")
+	hi.run_shards_earned = th
+	_check(logic.prestige_reward(hi) == 3 and logic.can_prestige(hi), "Renaissance encore jouable au seuil plafonné")
+	var mh := _fresh(0.0)
+	mh.empire_scale = 2352.0
+	mh.machines["refinery"] = 73
+	var mc: int = logic.machine_cost(mh, "refinery")
+	_check(mc > 0 and mc <= int(GameData.MAX_ECONOMY_VALUE), "coût de machine plafonné au niveau 73 en Faille")
+	mh.machines["refinery"] = 9999
+	var mc2: int = logic.machine_cost(mh, "refinery")
+	_check(mc2 == int(GameData.MAX_ECONOMY_VALUE), "coût de machine plafonné au niveau extrême")
 
 
 func _test_relics_and_constellations() -> void:

@@ -85,13 +85,21 @@ func _seal_priority(profile: String) -> Array:
 
 
 func _spend(s: Dictionary, profile: String, observe: Dictionary) -> void:
-	# 0. Chroniques et exploits réclamables (un joueur réel les récupère).
+	# 0. Chroniques, exploits, quêtes et affinage des reliques (un joueur réel les récupère).
 	for def in GameData.MILESTONES:
 		if logic.is_milestone_claimable(s, def):
 			logic.claim_milestone(s, String(def.id))
 	for def in GameData.ACHIEVEMENTS:
 		if logic.is_achievement_claimable(s, def):
 			logic.claim_achievement(s, String(def.id))
+	for qi in 3:
+		if logic.is_quest_claimable(s, qi):
+			logic.claim_quest(s, qi)
+	for def in GameData.RELICS:
+		var rid := String(def.id)
+		var refine_guard := 0
+		while refine_guard < 5 and logic.refine_relic(s, rid):
+			refine_guard += 1
 	# 1. Sceaux prioritaires (poussière) : réserve d'abord pour Cartes éternelles puis Éveil de la Faille.
 	var reserve_dust := 0
 	for gate_id in ["cartographie", "eveil_faille"]:
@@ -286,6 +294,15 @@ func _observe(s: Dictionary, rec: Dictionary) -> void:
 var clock_now := 0.0
 
 
+func _roll_day(s: Dictionary, day_idx: int) -> void:
+	var today := TODAY if day_idx <= 0 else "J%d" % day_idx
+	var yesterday := YESTERDAY if day_idx <= 0 else (TODAY if day_idx == 1 else "J%d" % (day_idx - 1))
+	logic.ensure_daily(s, today, yesterday)
+	var preview: Dictionary = logic.blessing_preview(s, today, yesterday)
+	if bool(preview.get("claimable", false)):
+		logic.claim_blessing(s, today, yesterday)
+
+
 func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dictionary:
 	var s: Dictionary = _new_profile_state(profile)
 	var cfg: Dictionary = PROFILES[profile]
@@ -293,7 +310,7 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 		"profile": profile, "target_seconds": duration, "simulated_seconds": 0.0,
 		"taps": 0, "blocks": 0, "prestiges": 0, "prestige_times": [], "first_prestige_s": -1.0,
 		"max_biome": 0, "max_depth": 0, "unlock_biome_times": {}, "unlock_depth_times": {},
-		"active_online_seconds": 0.0, "offline_seconds": 0.0, "offline_shards": 0,
+		"session_seconds": 0.0, "offline_seconds": 0.0, "offline_shards": 0,
 		"offline_research": 0, "offline_cores": 0, "max_power_eff": 1.0,
 	}
 	var t := 1000.0
@@ -302,10 +319,11 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 	var end_t := t + duration
 	var first_session := true
 	var spend_acc := 0.0
-	var started_online := false
+	var session_seconds := 0.0
 	while t < end_t - 0.001:
-		# Pré-session : achats, Renaissance si prête.
+		# Pré-session : jour, achats, Renaissance si prête.
 		clock_now = t - 1000.0
+		_roll_day(s, int(clock_now / 86400.0))
 		_spend(s, profile, rec)
 		if _should_prestige(s):
 			_do_prestige(s, rec)
@@ -323,6 +341,7 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 		var sess_steps := int(round(sess_dur / dt))
 		for step in sess_steps:
 			t += dt
+			session_seconds += dt
 			clock_now = t - 1000.0
 			rec.simulated_seconds = maxf(float(rec.simulated_seconds), t - 1000.0)
 			if taps > 0.0:
@@ -342,6 +361,7 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 			if int(stop_at_prestiges) > 0 and int(rec.prestiges) >= int(stop_at_prestiges):
 				break
 		# Fin de session.
+		_roll_day(s, int(clock_now / 86400.0))
 		rec.max_power_eff = minf(float(rec.max_power_eff), logic.power_efficiency(s))
 		_spend(s, profile, rec)
 		if _should_prestige(s):
@@ -363,10 +383,7 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 		rec.offline_research = int(rec.offline_research) + int(off.get("research", 0))
 		rec.offline_cores = int(rec.offline_cores) + int(off.get("cores", 0))
 		_observe(s, rec)
-	var active_s := 0.0
-	for ev_t in rec.prestige_times:
-		pass
-	rec.active_online_seconds = snappedf(float(rec.simulated_seconds) - float(rec.offline_seconds), 0.1)
+	rec.session_seconds = snappedf(session_seconds, 0.1)
 	rec.simulated_seconds = snappedf(float(rec.simulated_seconds), 0.1)
 	rec.offline_seconds = snappedf(float(rec.offline_seconds), 0.1)
 	rec.max_power_eff = snappedf(float(rec.max_power_eff), 0.01)

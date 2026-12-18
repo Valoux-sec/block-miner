@@ -33,7 +33,7 @@ Ou ouvrez `project.godot` dans l'éditeur Godot et lancez la scène `res://scene
 Commandes de test (avec la console Godot) :
 
 ```bash
-# 377 tests de règles, de sauvegarde atomique, de migration v1 → v2 et de rotation du fichier de secours
+# 381 tests de règles, de sauvegarde atomique, de migration v1 → v2 et de rotation du fichier de secours
 godot --headless --path . --script res://scripts/tests/test_logic.gd
 
 # 215 vérifications de l'interface (6 onglets, Empire, techs, codex, sceaux, chroniques, modales, accessibilité, audio)

@@ -59,18 +59,18 @@ Le remake **Block Miner** reprend les grandes idées du genre (minage au toucher
 
 ### Équilibrage simulé
 
-`scripts/tests/sim_balance.gd` simule désormais 4 profils (actif 3 frappes/s, hybride, occasionnel, idle) sur 1 h, 24 h et 7 jours, plus des cycles jusqu'à 3 Renaissances. Les achats (améliorations, machines, technologies, sceaux, constellations, profondeurs, biomes) suivent des règles par profil ; les absences passent par `apply_offline` (vrai calcul hors-ligne).
+`scripts/tests/sim_balance.gd` simule désormais 4 profils (actif 3 frappes/s, hybride, occasionnel, idle) sur 1 h, 24 h et 7 jours, plus des cycles jusqu'à 3 Renaissances. Les achats (améliorations, machines, technologies, sceaux, constellations, affinage des reliques, profondeurs, biomes), les chroniques/exploits, les quêtes quotidiennes et le rituel du jour sont simulés selon des règles par profil ; les absences passent par `apply_offline` (vrai calcul hors-ligne).
 
 Dernier passage (graines fixées, 16 exécutions, ~2 min 25 s ; les profils 24 h/7 j font des sessions puis laissent tourner le hors-ligne) :
 
 | Profil | 1 h : Renaiss. / biome max / techs / codex | 24 h : Renaiss. / biome max / techs / codex | 7 j : Renaiss. / biome max / techs / codex | Faille (surface) débloquée | 3 Renaissances (cycles) |
 |---|---|---|---|---|---|
-| Actif (3 frappes/s) | 8 / Nova / 42 / 30 sur 54 | 22 / Faille / 88 / 37 sur 54 | 37 / Faille / 94 / 39 sur 54 | 12 h 05 | 6 h (sessions de 30 min toutes les 6 h) |
-| Hybride (5 min puis repos) | 0 / Saphir / 4 / 18 sur 54 | 5 / Nova / 36 / 31 sur 54 | 33 / Faille / 94 / 38 sur 54 | 36 h 03 | 16 h |
-| Occasionnel (4 min, 2×/jour) | 0 / Saphir / 3 / 15 sur 54 | 1 / Nova / 17 / 28 sur 54 | 20 / Faille / 94 / 40 sur 54 | 3 j 11 h 35 | 47,7 h |
-| Idle (2 min puis 2 vérifications/jour) | 0 / Jade / 1 / 8 sur 54 | 1 / Nova / 7 / 19 sur 54 | 8 / Faille / 94 / 34 sur 54 | 6 j 09 h 30 | 70,9 h |
+| Actif (3 frappes/s) | 10 / Faille / 47 / 33 sur 54 | 23 / Faille / 92 / 37 sur 54 | 37 / Faille / 94 / 37 sur 54 | 12 h 00 | 26 min (sessions de 30 min toutes les 6 h) |
+| Hybride (5 min puis repos) | 0 / Ambre / 4 / 20 sur 54 | 7 / Nova / 38 / 32 sur 54 | 34 / Faille / 94 / 40 sur 54 | 28 h 04 | 12 h |
+| Occasionnel (4 min, 2×/jour) | 0 / Saphir / 4 / 18 sur 54 | 2 / Nova / 21 / 32 sur 54 | 21 / Faille / 94 / 42 sur 54 | 2 j 23 h 36 | 35,8 h |
+| Idle (2 min puis 2 vérifications/jour) | 0 / Jade / 1 / 11 sur 54 | 1 / Nova / 5 / 18 sur 54 | 7 / Faille / 94 / 35 sur 54 | 6 j 21 h 18 | 70,9 h |
 
-Première Renaissance : actif 1 179 s (19 min 39) ; hybride 28 800 s (8 h, après deux sessions) ; occasionnel 85 920 s (23 h 52) ; idle 85 092 s (23 h 38). Les profondeurs de la Faille (50 Md puis 1 T d'éclats) demandent plusieurs jours : en 7 jours, l'actif, l'hybride et l'occasionnel ouvrent les deux profondeurs, l'idle atteint la surface. Le coût des machines suit la frontière atteinte, les dégâts automatiques suivent la résistance de la zone et le seuil de Renaissance croît de ×1,5 par cycle, ce qui évite les boucles de Renaissance instantanées et garde un avantage réel au jeu actif sans bloquer le jeu idle.
+Première Renaissance : actif 975 s (16 min 15) ; hybride 14 402 s (4 h, après la première pause) ; occasionnel 42 962 s (11 h 56) ; idle 85 090 s (23 h 38). À 1 h, l'actif atteint tout juste la surface de la Faille (vers 60 min) ; les profondeurs de la Faille (50 Md puis 1 T d'éclats) demandent plusieurs jours : en 7 jours, l'actif, l'hybride et l'occasionnel ouvrent les deux profondeurs, l'idle ouvre la surface et la profondeur 1. Le coût des machines suit la frontière atteinte, les dégâts automatiques suivent la résistance de la zone et le seuil de Renaissance croît de ×1,5 par cycle, ce qui évite les boucles de Renaissance instantanées et garde un avantage réel au jeu actif sans bloquer le jeu idle. Limites connues : les technologies et les sceaux sont souvent complets en une semaine, les Noyaux s'accumulent sans puits dédié après l'arbre technologique, et il n'existe pas encore de défi de rendement répétable.
 
 ## 4. Différences et choix de conception
 
@@ -99,7 +99,7 @@ Première Renaissance : actif 1 179 s (19 min 39) ; hybride 28 800 s (8 h, aprè
 
 ## 5. Vérifications effectuées
 
-- `scripts/tests/test_logic.gd` : **377 réussis, 0 échoué** (règles, assainissement, sauvegarde atomique, rotation et restauration du `.bak`, `last_seen` et hors-ligne enrichi, quêtes, Renaissance enrichie, profondeurs, codex, gardiens à phases, empire, techs, sceaux, événements, chroniques, migration v1 → v2, aller-retour JSON).
+- `scripts/tests/test_logic.gd` : **381 réussis, 0 échoué** (règles, assainissement, sauvegarde atomique, rotation et restauration du `.bak`, `last_seen` et hors-ligne enrichi, quêtes, Renaissance enrichie, profondeurs, codex, gardiens à phases, empire, techs, sceaux, événements, chroniques, migration v1 → v2, aller-retour JSON).
 - `scripts/tests/test_ui.gd` (scène `scenes/test_ui.tscn`) : **215 vérifications** (6 onglets, sous-onglets Empire et Reliques, techs, codex, sceaux, chroniques, profondeurs, hors-ligne enrichi, modales, accessibilité, audio, toucher simulé).
 - `scripts/tests/sim_balance.gd` : simulation multi-profils (actif, hybride, occasionnel, idle × 1 h, 24 h, 7 jours + cycles de Renaissance).
 - Export Android : la refonte n'a pas été réexportée dans `build/craftminer.apk` ni `build/craftminer-release.aab` ; les commandes d'export du README restent valables. L'APK et l'AAB précédents (Godot 4.8) avaient été contrôlés par `aapt`, `apksigner`, `jarsigner`, `keytool` et `bundletool` (voir README).

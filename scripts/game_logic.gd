@@ -952,7 +952,7 @@ func extractor_pps(state: Dictionary) -> float:
 	var lvl := float(machine_level(state, "extractor"))
 	if lvl <= 0.0:
 		return 0.0
-	return lvl * 0.40 * normal_reward(state) * shards_multiplier(state) * (1.0 + 0.15 * float(tech_level(state, "pompes"))) * (1.0 + 0.05 * float(machine_level(state, "conveyor"))) * machine_power_multiplier(state)
+	return lvl * float(GameData.EXTRACTOR_RATE) * normal_reward(state) * shards_multiplier(state) * (1.0 + 0.15 * float(tech_level(state, "pompes"))) * (1.0 + 0.05 * float(machine_level(state, "conveyor"))) * machine_power_multiplier(state)
 
 
 func refinery_cps(state: Dictionary) -> float:
@@ -961,7 +961,7 @@ func refinery_cps(state: Dictionary) -> float:
 		return 0.0
 	var mult := 1.0 + 0.20 * float(tech_level(state, "recyclage"))
 	mult *= 1.0 + 0.20 * float(seal_level(state, "memoire_empire"))
-	return lvl * 0.0009 * mult * machine_power_multiplier(state)
+	return lvl * float(GameData.REFINERY_RATE) * mult * machine_power_multiplier(state)
 
 
 func drone_rps(state: Dictionary) -> float:
@@ -970,7 +970,7 @@ func drone_rps(state: Dictionary) -> float:
 		return 0.0
 	var mult := 1.0 + 0.15 * float(tech_level(state, "essaim"))
 	mult *= 1.0 + 0.20 * float(seal_level(state, "memoire_empire"))
-	return lvl * 0.005 * mult * machine_power_multiplier(state)
+	return lvl * float(GameData.DRONE_RATE) * mult * machine_power_multiplier(state)
 
 
 func research_break_gain(state: Dictionary, biome_idx: int, depth_idx: int) -> int:
@@ -1007,18 +1007,18 @@ func offline_sps(state: Dictionary) -> float:
 		var bdmg := _sentinel_base_damage(state)
 		var strikes := 1.0 / sentinel_interval(state)
 		var breaks := minf(strikes, bdmg * armor_keep / GameData.BASE_BLOCK_HP)
-		auto_sps += (breaks * n_reward + strikes * n_reward * 0.08) * sm
+		auto_sps += (breaks * n_reward + strikes * n_reward * float(GameData.SENTINEL_AUTO_HIT_FRACTION)) * sm
 	if drill_active(state):
 		var dbdmg := _drill_base_damage(state)
 		var dstrikes := 1.0 / drill_interval(state)
 		var dbreaks := minf(dstrikes, dbdmg * armor_keep / GameData.BASE_BLOCK_HP)
-		auto_sps += (dbreaks * n_reward + dstrikes * n_reward * 0.06) * sm
+		auto_sps += (dbreaks * n_reward + dstrikes * n_reward * float(GameData.DRILL_AUTO_HIT_FRACTION)) * sm
 	var passive := extractor_pps(state)
 	return (auto_sps + passive) * offline_multiplier(state)
 
 
 func offline_research_s(state: Dictionary) -> float:
-	return drone_rps(state) * offline_multiplier(state) + float(machine_level(state, "drone")) * 0.002
+	return drone_rps(state) * offline_multiplier(state) + float(machine_level(state, "drone")) * float(GameData.DRONE_OFFLINE_FLAT)
 
 
 func offline_cores_s(state: Dictionary) -> float:
@@ -1550,7 +1550,7 @@ func _auto_strike(state: Dictionary, now: float, rng: RandomNumberGenerator, sou
 	events["block_hp"] = float(block.hp)
 	var ev: Dictionary = active_event(state, now)
 	var fm := fever_multiplier(state) if active_fever else 1.0
-	var frac := 0.06 if is_drill else 0.08
+	var frac := float(GameData.DRILL_AUTO_HIT_FRACTION) if is_drill else float(GameData.SENTINEL_AUTO_HIT_FRACTION)
 	var special := 1.0 + 0.12 * float(tech_level(state, "veines")) if String(block.kind) in ["golden", "ore", "vein"] else 1.0
 	var hit_shards := int(max(1.0, round(float(block.reward) * frac * shards_multiplier(state) * fm * (1.0 + float(ev.get("shard_add", 0.0))) * special)))
 	_add_shards(state, hit_shards)
@@ -1630,7 +1630,10 @@ func machine_cost(state: Dictionary, id: String) -> int:
 	var def := GameData.machine(id)
 	if def.is_empty():
 		return -1
-	return int(ceil(float(def.base_cost) * pow(float(def.growth), float(machine_level(state, id))) * empire_scale(state)))
+	var raw := float(def.base_cost) * pow(float(def.growth), float(machine_level(state, id))) * empire_scale(state)
+	if not is_finite(raw) or raw >= float(GameData.MAX_ECONOMY_VALUE):
+		return int(GameData.MAX_ECONOMY_VALUE)
+	return int(ceil(raw))
 
 
 func buy_machine(state: Dictionary, id: String) -> bool:
@@ -1839,8 +1842,12 @@ func travel_biome(state: Dictionary, idx: int) -> bool:
 
 func prestige_threshold(state: Dictionary) -> int:
 	## Chaque Renaissance demande un peu plus d'éclats : les cycles restent signifiants.
+	## Le seuil est plafonné pour ne jamais déborder l'entier 64 bits.
 	var prestiges := maxi(0, int(state.get("stats", {}).get("prestiges", 0)))
-	return int(round(float(GameData.PRESTIGE_THRESHOLD) * pow(1.50, float(prestiges))))
+	var raw := float(GameData.PRESTIGE_THRESHOLD) * pow(float(GameData.PRESTIGE_THRESHOLD_GROWTH), float(prestiges))
+	if not is_finite(raw) or raw >= float(GameData.MAX_ECONOMY_VALUE):
+		return int(GameData.MAX_ECONOMY_VALUE)
+	return int(round(raw))
 
 
 func can_prestige(state: Dictionary) -> bool:
