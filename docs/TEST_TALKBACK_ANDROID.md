@@ -1,0 +1,200 @@
+# Test TalkBack sur téléphone Android réel — Block Miner
+
+Ce document prépare le test de TalkBack sur un téléphone Android réel : onglets, boutons icône, modales et ordre du focus.
+Il indique aussi ce qui a déjà été vérifié sur le poste de développement et ce qui reste à faire sur l'appareil.
+
+## 1. Prérequis moteur : Godot 4.8 et pont d'accessibilité Android
+
+Le support des lecteurs d'écran Android (AccessKit) a été fusionné dans Godot master le 26/09/2026 (PR #117785)
+et publié dans **Godot 4.8 stable (10/12/2026)**. Godot 4.7.2 n'a pas de code d'accessibilité côté Android :
+`display_server_android.cpp` (4.7.2) n'en contient pas, et `libgodot_android.so` d'un APK 4.7.2 ne contient aucun
+symbole du pont (`onAccessibilityHoverEvent` : 0, `AccessibilityServerAccessKit` : 0, mesuré sur l'ancien APK 4.7.2).
+Le comportement exact de TalkBack avec cet ancien APK n'a pas été mesuré sur appareil.
+
+**Le projet est passé à Godot 4.8** (`config/features` = `4.8` dans `project.godot`) et **l'APK livré
+`build/block-miner.apk` est exporté avec Godot 4.8 stable**. Son `libgodot_android.so` contient bien le pont :
+`onAccessibilityHoverEvent` : 1, `AccessibilityServerAccessKit` : 3, `accessibility_screen_reader_active` : 1.
+Contrôle rapide sur l'APK livré :
+
+```bash
+unzip -p build/block-miner.apk lib/arm64-v8a/libgodot_android.so | grep -ac onAccessibilityHoverEvent   # → 1
+```
+
+L'APK est donc prêt pour le test TalkBack sur téléphone. Pour le reconstruire (Godot 4.8 et modèles d'export 4.8 installés) :
+
+```bash
+godot --headless --path . --export-debug "Android" build/block-miner.apk
+```
+
+Réglage d'accessibilité : `accessibility/general/accessibility_support` reste sur sa valeur par défaut **Auto**
+(Godot met à jour l'arbre d'accessibilité quand TalkBack est actif). Pour inspecter l'arbre sur ordinateur sans
+lecteur d'écran (outils UIA, inspecteurs), forcer temporairement `accessibility/general/accessibility_support=1`
+(Always Active), par exemple avec un fichier `override.cfg` temporaire à supprimer ensuite.
+
+> État du poste : Godot 4.8 est installé ; aucun téléphone Android n'est branché (`adb devices` vide).
+> Le test sur appareil réel n'a donc pas pu être exécuté ici. L'arbre d'accessibilité a été vérifié sous Windows
+> avec Godot 4.8 (même bibliothèque AccessKit que TalkBack, voir § 9). La procédure ci-dessous est prête à être suivie.
+
+## 2. Préparer le téléphone et l'APK
+
+- Téléphone Android 8.0+ (minSdk 24), TalkBack disponible dans Paramètres → Accessibilité (sur certains constructeurs :
+  « Assistant d'accessibilité » → TalkBack).
+- Activer les options de développeur et le débogage USB, brancher le téléphone, autoriser le débogage sur l'appareil.
+- Depuis la racine du projet :
+
+```bash
+# 1. Vérifier la connexion (l'appareil doit apparaître avec l'état « device »)
+adb devices -l
+
+# 2. Installer l'APK livré (exporté avec Godot 4.8, voir § 1)
+adb install -r build/block-miner.apk
+
+# 3. Repartir d'une sauvegarde propre (facultatif)
+adb shell pm clear com.auraforge.blockminer
+
+# 4. Lancer Block Miner
+adb shell monkey -p com.auraforge.blockminer -c android.intent.category.LAUNCHER 1
+```
+
+Activer TalkBack :
+
+- **Manuel (recommandé)** : Paramètres → Accessibilité → TalkBack → Activé. Le raccourci « Volume + et − maintenus »
+  peut aussi être proposé par Android.
+- **Par adb (facultatif, selon l'appareil)** :
+
+```bash
+adb shell settings put secure enabled_accessibility_services com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService
+adb shell settings put secure accessibility_enabled 1
+# Désactiver ensuite :
+adb shell settings put secure accessibility_enabled 0
+adb shell settings put secure enabled_accessibility_services ""
+```
+
+Pendant le test, collecter les journaux et des captures :
+
+```bash
+adb logcat -c
+adb logcat -s godot:V GodotEngine:V TalkBack:V AccessibilityManager:V > talkback_logcat.txt
+adb exec-out screencap -p > talkshot.png
+```
+
+## 3. Comportement attendu (après les corrections de cette session)
+
+- **Parcours TalkBack** : balayer à droite = élément suivant, à gauche = précédent, double-tap = activer.
+- **Ordre de lecture de l'arbre** (identique à l'ordre visuel, de haut en bas) :
+  1. HUD : titre « Block Miner », bouton « Réglages », ÉCLATS/valeur, CRISTAUX/valeur, POUSSIÈRE/valeur,
+     bouton « Sanctuaire, <nom du sanctuaire> », bouton « Rituel du jour » ;
+  2. contenu de l'onglet actif (Forge, Reliques, Étoiles ou Défis) — rien sur Mine (le cristal est dessiné, voir § 10) ;
+  3. barre d'onglets : Mine, Forge, Reliques, Étoiles, Défis ;
+  4. toasts (messages passagers).
+- **Groupes techniques masqués** : les autoloads `Game` et `Sfx` (et ses lecteurs audio) n'apparaissent plus dans l'arbre.
+- **Modales** : quand une modale est ouverte, le HUD, les panneaux et la barre d'onglets sont retirés de l'arbre
+  d'accessibilité (pas seulement du focus clavier). TalkBack ne parcourt que le contenu de la modale.
+- **Onglet actif** : annoncé par la description « Onglet actif » (ou « Onglet actif, action disponible » s'il porte une pastille).
+  Les onglets avec une action possible annoncent « Action disponible ». Le bouton Sanctuaire annonce « Nouveau sanctuaire abordable » ;
+  le bouton Rituel du jour annonce « Récompense prête » ou « Revenez demain ».
+- **Boutons récurrents nommés par leur contexte** : « Pic d'Aurore: Améliorer », « Plume de Phénix: Affiner »,
+  « Clarté: Éveiller », « <titre de la quête>: Réclamer », « Rituel du jour: Réclamer », « Canopée de Jade: Débloquer »,
+  « Forge d'Ambre: Voyager », etc. ; les interrupteurs des options s'annoncent « Effets sonores: Activé »,
+  « Musique: Activé », « Vibrations: Activé » (puis « Désactivé »). Le libellé et la description de chaque option restent
+  des textes séparés, lus juste avant le bouton (pas de description dupliquée sur le bouton).
+
+## 4. Fiche de test — Onglets
+
+| ID | Action | Attendu | OK/KO |
+|----|--------|---------|-------|
+| T1 | Lancer l'app, sauvegarde neuve, balayer vers la droite depuis le début | « Block Miner » (texte), « Réglages, bouton », « ÉCLATS », valeur, « CRISTAUX », valeur, « POUSSIÈRE », valeur, « Sanctuaire, Sanctuaire de l'Aube, bouton », « Rituel du jour, bouton » puis les 5 onglets dans l'ordre Mine, Forge, Reliques, Étoiles, Défis | |
+| T2 | Double-taper sur l'onglet « Forge » | L'onglet devient actif (annonce « Onglet actif » au prochain passage) ; le contenu Forge est lu **après** le HUD et **avant** la barre d'onglets (« FORGE CÉLESTE », stats, palier d'Aurore, améliorations, « Pic d'Aurore: Améliorer, bouton », etc.) | |
+| T3 | Double-taper sur « Reliques », « Étoiles », « Défis » | Même comportement : chaque contenu est lu entre le HUD et la barre d'onglets, sans reste de l'onglet précédent | |
+| T4 | Rendre une action possible (ex. 25 éclats pour la Forge) puis balayer sur la barre d'onglets | L'onglet concerné annonce « Action disponible » ; quand un sanctuaire est achetable, le bouton HUD annonce « Nouveau sanctuaire abordable » ; si le rituel est prêt, le bouton Rituel annonce « Récompense prête » | |
+| T5 | Double-taper sur « Mine » | Retour à la Mine ; l'onglet Mine annonce « Onglet actif » | |
+
+## 5. Fiche de test — Boutons icône
+
+| ID | Action | Attendu | OK/KO |
+|----|--------|---------|-------|
+| I1 | Balayer jusqu'à l'engrenage en haut à droite, double-taper | « Réglages, bouton » (aide : « Ouvrir les options ») ; la modale Options s'ouvre | |
+| I2 | Dans une modale, balayer jusqu'à la croix en haut à droite | « Fermer, bouton » (aide : « Fermer la fenêtre ») ; c'est le premier bouton de la modale et le focus clavier s'y trouve à l'ouverture (le focus TalkBack à l'ouverture est à confirmer sur l'appareil) ; double-tap = fermeture | |
+| I3 | Double-taper sur « Sanctuaire, Sanctuaire de l'Aube » dans le HUD | Ouvre la modale Sanctuaires | |
+| I4 | Double-taper sur « Rituel du jour » dans le HUD | Ouvre l'onglet Défis | |
+| I5 | Tester les icônes des onglets et des pastilles | Chaque onglet est nommé (Mine, Forge, Reliques, Étoiles, Défis) et sa pastille est signalée par « Action disponible » ; aucune icône n'est annoncée comme un élément sans nom | |
+
+## 6. Fiche de test — Modales
+
+| ID | Action | Attendu | OK/KO |
+|----|--------|---------|-------|
+| M1 | Ouvrir Options (bouton « Réglages ») puis balayer | Seul le contenu de la modale est parcouru : « RÉGLAGES », « Options », « Fermer », « Effets sonores », sa description, « Effets sonores: Activé, bouton », « Musique »…, « Vibrations »…, « Comment jouer » et ses puces, « Réinitialiser la partie, bouton », pied de page. Aucun élément du HUD ni des onglets. Le focus clavier démarre sur « Fermer » (le focus TalkBack à l'ouverture est à confirmer sur l'appareil) | |
+| M2 | Double-taper sur « Effets sonores: Activé » | Devient « Effets sonores: Désactivé » ; le son se coupe ; le focus reste sur ce bouton (même après reconstruction de la modale) | |
+| M3 | Double-taper sur « Réinitialiser la partie » | Ouvre la confirmation : seuls « RÉINITIALISATION », « Tout effacer ? », « Fermer », le texte d'avertissement, « Annuler » et « Tout effacer » sont parcourus | |
+| M4 | Taper sur « Annuler » ou « Fermer » de la confirmation | Ferme la modale ; le HUD, les panneaux et les onglets redeviennent parcourables ; le focus revient sur l'onglet actif | |
+| M5 | Ouvrir Sanctuaires (bouton HUD « Sanctuaire… ») puis balayer et faire défiler la liste | Seul le contenu de la modale est parcouru : « CARTE CÉLESTE », « Sanctuaires », « Fermer », texte d'intro, cartes des sanctuaires (titre, pastille Verrouillé/Débloqué/Actuel, description, stats) et boutons nommés : « Sanctuaire de l'Aube: Ici » (désactivé), « Canopée de Jade: Débloquer », « Forge d'Ambre: Débloquer » (désactivé), etc. | |
+| M6 | Onglet Étoiles → « Renaître » | Seuls « BOUCLE ÉTERNELLE », « Renaître ? », « Fermer », « Récompense », « Poussière stellaire +N », les deux textes « Tu conserves / Tu perds », « Annuler » et « Renaître » sont parcourus | |
+| M7 | Relancer l'app après une absence (butin hors-ligne) | Seuls « BUTIN HORS-LIGNE », « La Sentinelle a veillé », « Fermer », « Éclats récoltés », le montant, les deux textes et « Récupérer » sont parcourus | |
+| M8 | Fermer chaque modale par la croix | Retour au jeu ; plus aucun élément de la modale ; le parcours de l'arrière-plan reprend dans l'ordre HUD → contenu → onglets | |
+
+## 7. Fiche de test — Ordre du focus
+
+| ID | Action | Attendu | OK/KO |
+|----|--------|---------|-------|
+| F1 | Sur l'onglet Forge, balayer de haut en bas | Ordre : HUD (Réglages, montants, Sanctuaire, Rituel) → contenu Forge → onglets. Jamais de contenu avant le HUD | |
+| F2 | Clavier externe (ou TalkBack avec clavier) : Tab / Maj+Tab depuis le jeu | Ordre des contrôles focalisables : « Réglages » → « Sanctuaire » → « Rituel du jour » → boutons du panneau (onglet actif) → onglets Mine → Forge → Reliques → Étoiles → Défis, avec bouclage | |
+| F3 | Ouvrir Options : Tab, Maj+Tab, flèches | Le focus démarre sur « Fermer » ; Tab parcourt les interrupteurs puis « Réinitialiser la partie » puis revient à « Fermer » ; Maj+Tab fait l'inverse ; les flèches ne sortent pas de la modale | |
+| F4 | Fermer la modale | Le focus clavier revient sur l'onglet actif ; le HUD et les onglets sont de nouveau focalisables | |
+| F5 | Ouvrir puis fermer une modale depuis l'onglet Forge | Même comportement ; le contenu Forge reste intact et redevient parcourable | |
+
+## 8. Fiche de résultats à remplir sur l'appareil
+
+- Appareil : ______________________  Android : ________  TalkBack : ________  Build : 4.8 stable
+- Date : ____________  Testeur : ______________________
+
+| ID | OK | KO | Remarque / annonce réellement entendue |
+|----|----|----|----------------------------------------|
+| T1 | | | |
+| … | | | |
+
+Joindre : `talkback_logcat.txt` et les captures `talkshot-*.png` des écrans en échec.
+
+## 9. Ce qui a déjà été vérifié sur le poste (sans téléphone)
+
+- Tests exécutés avec **Godot 4.8** (`4.8.stable.official.6b1d9928d`) :
+  - `scripts/tests/test_logic.gd` : **257 réussis, 0 échoué** ;
+  - `scripts/tests/test_ui.tscn` : **197 réussis, 0 échoué**, dont les vérifications TalkBack ajoutées
+    (ordre de l'arbre HUD → panneaux → onglets → modales → toasts, `z_index` d'origine, `a11y_hidden` de l'arrière-plan
+    pendant/après une modale, noms des interrupteurs, noms accessibles des boutons visibles de chaque onglet), les
+    4 vérifications du fond hors onglet Mine (calques animés masqués, voile de bas conservé, temps du shader figé,
+    puis calques réaffichés et temps relancé au retour sur Mine), les vérifications de l'optimisation MineView
+    (ordre des calques fixe/animé/texte/cristal/effets, facettes du cristal précalculées, calques fixes non repeints au repos)
+    et celles du shader du ciel (bruit à deux octaves sans boucle, onde de chaleur de la Ruée à un seul échantillon de bruit) ;
+  - `scenes/test_startup.tscn` : **5 réussis, 0 échoué** (musique coupée au démarrage, réactivation).
+- Arbre d'accessibilité réel inspecté sous Windows via UI Automation avec **Godot 4.8** (même bibliothèque AccessKit
+  que celle embarquée dans l'APK Android 4.8 ; accessibilité forcée en mode « Always Active » le temps de l'inspection) :
+  - onglet Mine : titre, « Réglages », montants, Sanctuaire, Rituel, puis les 5 onglets ; aucun groupe technique
+    (`Game`, lecteurs audio) et aucun élément sans nom ;
+  - onglet Forge : HUD → contenu Forge → onglets ; boutons « Pic d'Aurore: Améliorer », « Résonance: Améliorer », etc. ;
+  - modale Options : uniquement le contenu de la modale, « Fermer » focalisé, interrupteurs « Effets sonores: Activé », etc. ;
+  - modale Sanctuaires : uniquement la modale, boutons « Sanctuaire de l'Aube: Ici », « Canopée de Jade: Débloquer », etc. ;
+  - confirmation de réinitialisation : uniquement la modale (« Fermer » focalisé).
+- Optimisation n°3 (shader du ciel) : bruit fractal du ciel passé de 4 à 2 octaves (les deux grandes échelles
+  gardent entrées et poids, moyenne et étendue d'origine conservées) et branche de chaleur de la Ruée réduite à un
+  seul échantillon de bruit. Captures déterministes du shader seul avant/après : écart maximum 0,023 à 0,051 selon
+  l'état (moyenne ~0,006 à 0,010), écart non perceptible à l'œil ; `perf_probe` aux frappes et en Ruée sans gain
+  de temps d'image fiable au-delà du bruit de charge (appels de dessin inchangés), la mesure A/B temporaire du
+  shader seul donne ~0,03 à 0,045 ms gagnés par trame sur ce poste.
+- Builds reconstruits avec Godot 4.8 :
+  - `build/block-miner.apk` (28 604 132 octets, 18/12/2026 10:06) : signatures v2 et v3 valides, `com.auraforge.blockminer`,
+    libellé « Block Miner », pont d'accessibilité Android présent dans `lib/arm64-v8a/libgodot_android.so`
+    (`onAccessibilityHoverEvent` : 1), aucun script de test ni sonde dans l'APK ;
+  - `build/block-miner.exe` (105 353 784 octets, 18/12/2026 10:06) : démarrage `--headless --quit` sans erreur.
+- **Non vérifié** : installation et parcours sur un téléphone Android réel (aucun appareil connecté), donc les annonces
+  vocales exactes de TalkBack, son focus d'accessibilité à l'ouverture des modales et le comportement du pont Android
+  en conditions réelles restent à confirmer avec les fiches ci-dessus.
+
+## 10. Limites connues
+
+- **Godot 4.7.2** : les APK exportés avec cette version n'exposent pas les contrôles à TalkBack (voir § 1) ; utiliser l'APK 4.8 livré.
+- **Cristal de minage** : la zone de frappe est dessinée (`MineView`), elle n'est pas exposée comme bouton dans l'arbre
+  d'accessibilité ; TalkBack ne peut donc pas frapper le cristal. Ce point est hors du périmètre de ce test
+  (onglets, boutons icône, modales, ordre du focus).
+- **Toasts** : les messages passagers sont des textes simples (pas de région « live ») ; TalkBack ne les annonce pas
+  automatiquement à leur apparition.
+- **Appareil réel** : aucun test sur téléphone n'a pu être exécuté sur ce poste (aucun appareil connecté).

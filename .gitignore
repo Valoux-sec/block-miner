@@ -1,0 +1,13 @@
+# Godot
+.godot/
+*.tmp
+
+# État local de l'outil de développement
+.freebuff/
+
+# Sorties d'export
+build/
+export_credentials.cfg
+
+# Matériel d'analyse de l'XAPK source (non livré)
+analysis/

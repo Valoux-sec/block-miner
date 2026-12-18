@@ -1,0 +1,835 @@
+extends Node
+## Test de fumée de l'interface : charge la scène principale et exerce onglets, achats, modales et entrées.
+
+var _ok := 0
+var _fail := 0
+
+
+func _check(cond: bool, name: String) -> void:
+	if cond:
+		_ok += 1
+		print("  [OK] " + name)
+	else:
+		_fail += 1
+		print("  [ÉCHEC] " + name)
+
+
+func _node_has_text(node: Node, needle: String) -> bool:
+	if node is Label and (node as Label).text.contains(needle):
+		return true
+	for child in node.get_children():
+		if _node_has_text(child, needle):
+			return true
+	return false
+
+
+func _find_label_containing(node: Node, needle: String) -> Label:
+	if node is Label and (node as Label).text.contains(needle):
+		return node as Label
+	for child in node.get_children():
+		var found := _find_label_containing(child, needle)
+		if found != null:
+			return found
+	return null
+
+
+func _font_size_of(node: Node, needle: String) -> int:
+	var l := _find_label_containing(node, needle)
+	return l.get_theme_font_size("font_size") if l != null else -1
+
+
+func _send_key(keycode: Key, shift: bool = false) -> void:
+	var down := InputEventKey.new()
+	down.keycode = keycode
+	down.physical_keycode = keycode
+	down.pressed = true
+	down.shift_pressed = shift
+	get_viewport().push_input(down)
+	var up := InputEventKey.new()
+	up.keycode = keycode
+	up.physical_keycode = keycode
+	up.pressed = false
+	up.shift_pressed = shift
+	get_viewport().push_input(up)
+
+
+func _find_button(node: Node, label: String) -> Button:
+	if node is Button and (node as Button).text == label:
+		return node as Button
+	for child in node.get_children():
+		var found := _find_button(child, label)
+		if found != null:
+			return found
+	return null
+
+
+func _find_named_button(node: Node, a11y_name: String) -> Button:
+	if node is Button and String((node as Button).accessibility_name) == a11y_name:
+		return node as Button
+	for child in node.get_children():
+		var found := _find_named_button(child, a11y_name)
+		if found != null:
+			return found
+	return null
+
+
+func _collect_buttons(node: Node, out: Array) -> void:
+	if node is Button:
+		out.append(node)
+	for child in node.get_children():
+		_collect_buttons(child, out)
+
+
+func _test_off_tab_aging(main) -> void:
+	# Vieillissement des effets hors onglet Mine (secousse, effets, impacts).
+	var mv = main.mine_view
+	var prev_sentinel: int = int(Game.state.upgrades.get("sentinel", 0))
+	var prev_hp: float = float(Game.state.block.hp)
+	var prev_max_hp: float = float(Game.state.block.max_hp)
+	var prev_auto: float = float(Game.state.auto_timer)
+	var prev_fever: float = float(Game.state.fever_meter)
+	main.show_tab("mine")
+	await get_tree().process_frame
+	Game.state.upgrades.sentinel = maxi(1, prev_sentinel)
+	Game.state.auto_timer = -100000.0
+	Game.state.block.hp = 1.0e12
+	Game.state.block.max_hp = 1.0e12
+	mv.fx.clear_all()
+	mv._shake_power = 0.0
+	mv._combo_pulse = 0.0
+	mv._swing_t = 1.0
+	main.show_tab("forge")
+	await get_tree().process_frame
+	# Une frappe de la Sentinelle arrive pendant que l'onglet Forge est affiché.
+	Game.state.auto_timer = Game.logic.sentinel_interval(Game.state)
+	mv._combo_pulse = 1.0
+	mv.fx.flash(Color.WHITE, 0.45, 0.2)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	Game.state.auto_timer = -100000.0
+	_check(not mv.is_visible_in_tree() and not mv.fx.is_visible_in_tree() and not mv.block_view.is_visible_in_tree(), "onglet Forge : Mine, effets et cristal cachés")
+	_check(mv.fx._beams.size() >= 1 and mv.fx._particles.size() > 0 and mv.fx._rings.size() >= 1 and mv.fx._texts.size() >= 1 and mv.fx._flash_life > 0.0, "frappe automatique hors onglet : faisceau, éclats, anneau, texte et flash créés")
+	_check(mv._shake_power > 0.0 and mv.block_view.hit_flash > 0.0 and mv.block_view.hit_shake > 0.0 and mv._combo_pulse > 0.0, "frappe automatique hors onglet : secousse, impact et impulsion actifs")
+	var shake0: float = mv._shake_power
+	var pulse0: float = mv._combo_pulse
+	var hit_flash0: float = mv.block_view.hit_flash
+	var hit_shake0: float = mv.block_view.hit_shake
+	var fx_flash0: float = mv.fx._flash_life
+	var particles0: int = mv.fx._particles.size()
+	mv.block_view.appear_t = 0.0
+	mv.block_view.modulate.a = 0.0
+	await get_tree().create_timer(0.25).timeout
+	_check(mv._shake_power < shake0 and mv._combo_pulse < pulse0 and mv.block_view.hit_flash < hit_flash0 and mv.block_view.hit_shake < hit_shake0 and mv.fx._flash_life < fx_flash0 and mv.fx._particles.size() <= particles0 and mv.block_view.appear_t > 0.5, "hors onglet Mine : secousse, impulsion, impact, flash et apparition vieillissent")
+	await get_tree().create_timer(1.15).timeout
+	_check(mv.fx._particles.is_empty() and mv.fx._rings.is_empty() and mv.fx._texts.is_empty() and mv.fx._beams.is_empty() and mv.fx._flash_life == 0.0 and not mv.fx.is_processing(), "hors onglet Mine : particules, anneaux, textes, faisceaux et flash éteints, traitement arrêté")
+	_check(mv._shake_power == 0.0 and mv._combo_pulse == 0.0 and mv.block_view.hit_flash == 0.0 and mv.block_view.hit_shake == 0.0 and mv.block_view.appear_t >= 1.0 and mv.block_view.modulate.a >= 0.99, "hors onglet Mine : secousse, impulsion, impact et apparition terminés")
+	main.show_tab("mine")
+	await get_tree().process_frame
+	_check(mv.is_visible_in_tree() and mv.fx._particles.is_empty() and mv.fx._rings.is_empty() and mv.fx._texts.is_empty() and mv.fx._beams.is_empty() and mv.fx._flash_life == 0.0 and not mv.fx.is_processing() and mv._shake_power == 0.0 and mv.block_view.hit_flash == 0.0 and mv.block_view.hit_shake == 0.0 and mv.block_view.modulate.a >= 0.99, "retour sur la Mine : aucune rafale ni secousse rejouée, cristal visible")
+	Game.state.upgrades.sentinel = prev_sentinel
+	Game.state.block.hp = prev_hp
+	Game.state.block.max_hp = prev_max_hp
+	Game.state.auto_timer = prev_auto
+	Game.state.fever_meter = prev_fever
+	mv.set_visual_tiers(VisualTiers.tiers_for_state(Game.state))
+	await get_tree().process_frame
+
+
+func _test_sfx_music_gating() -> void:
+	# Synthèse audio conditionnée à la musique : démarrage musique coupée, Renaissance à la demande, réactivation.
+	var sfx_script = load("res://scripts/sfx.gd")
+	var sfx = sfx_script.new()
+	add_child(sfx)
+	# Même ordre qu'au démarrage réel : apply_settings (musique coupée) avant l'appel différé de synthèse.
+	sfx.apply_settings({"sfx": true, "music": false})
+	await get_tree().process_frame
+	_check(bool(sfx._ready_done) and bool(sfx._streams.has("hit")) and not sfx._streams.has("music") and not sfx._streams.has("prestige") and not bool(sfx._music_started) and sfx._music_thread == null and sfx._music_player.stream == null and not bool(sfx._music_player.playing), "musique coupée au démarrage : effets courts prêts, musique et Renaissance non synthétisées")
+	sfx.play("prestige")
+	var prestige_stream = sfx._streams.get("prestige", null)
+	var prestige_played := false
+	for p in sfx._players:
+		if bool(p.playing) and p.stream == prestige_stream:
+			prestige_played = true
+	_check(prestige_stream is AudioStreamWAV and (prestige_stream as AudioStreamWAV).data.size() > 0 and prestige_played and not sfx._streams.has("music") and not bool(sfx._music_started) and sfx._music_thread == null, "son de Renaissance synthétisé à la demande et joué, sans lancer la musique")
+	sfx.play("prestige")
+	_check(sfx._streams.get("prestige", null) == prestige_stream, "son de Renaissance réutilisé sans nouvelle synthèse")
+	sfx.apply_settings({"sfx": true, "music": true})
+	_check(bool(sfx._music_started) and sfx._music_thread != null, "réactivation de la musique : synthèse lancée en arrière-plan")
+	var deadline: int = Time.get_ticks_msec() + 10000
+	while sfx._music_thread != null and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	var music_stream = sfx._streams.get("music", null)
+	_check(sfx._music_thread == null and music_stream is AudioStreamWAV and (music_stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD and (music_stream as AudioStreamWAV).mix_rate == 11025 and (music_stream as AudioStreamWAV).data.size() > 0 and sfx._streams.get("prestige", null) == prestige_stream, "musique synthétisée en arrière-plan (boucle 11 025 Hz), son de Renaissance conservé")
+	_check(sfx._music_player.stream == music_stream and bool(sfx._music_player.playing) and not bool(sfx._music_player.stream_paused), "lecteur de musique prêt et en lecture après réactivation")
+	sfx.apply_settings({"sfx": true, "music": false})
+	var stopped_off: bool = not bool(sfx._music_player.playing)
+	sfx.apply_settings({"sfx": true, "music": true})
+	_check(stopped_off and bool(sfx._music_player.playing) and sfx._music_player.stream == music_stream and sfx._music_thread == null, "coupure puis réactivation : lecture reprise sans nouvelle synthèse")
+	sfx.apply_settings({"sfx": false, "music": false})
+	remove_child(sfx)
+	sfx.queue_free()
+	await get_tree().process_frame
+
+
+func _test_autoload_music_toggle(main) -> void:
+	# Réglage Musique de l'interface : coupure et réactivation du lecteur de l'autoload Sfx.
+	var deadline: int = Time.get_ticks_msec() + 8000
+	while Sfx._music_thread != null and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	_check(Sfx._music_thread == null and Sfx._streams.has("music") and bool(Sfx._music_player.playing), "musique de l'autoload prête et en lecture")
+	main._on_setting("music", false)
+	await get_tree().process_frame
+	_check(not bool(Game.state.settings.music) and not bool(Sfx._music_on) and not bool(Sfx._music_player.playing), "réglage Musique coupé : lecteur arrêté")
+	main._on_setting("music", true)
+	await get_tree().process_frame
+	_check(bool(Game.state.settings.music) and bool(Sfx._music_on) and bool(Sfx._music_player.playing) and Sfx._music_thread == null, "réglage Musique réactivé : lecture reprise sans nouvelle synthèse")
+
+
+func _ready() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	print("=== Test UI Block Miner ===")
+	Game.persist_enabled = false
+	var fresh: Dictionary = Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16")
+	Game.replace_state_for_debug(fresh)
+	Game.load_note = "Sauvegarde de secours restaurée."
+
+	var scene: PackedScene = load("res://scenes/main.tscn")
+	_check(scene != null, "scène main.tscn chargée")
+	if scene == null:
+		get_tree().quit(1)
+		return
+	var main = scene.instantiate()
+	add_child(main)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	_check(main.mine_view != null, "MineView instanciée")
+	_check(main.background != null, "AuroreBackground instanciée")
+	_check(main.background._shader_rect.get_index() == 0, "shader du ciel dessiné en premier, sous le décor")
+	_check(main.background._rays_layer.get_index() < main.background._static_layer.get_index() and main.background._static_layer.get_index() < main.background._fx_layer.get_index() and main.background._fx_layer.get_index() < main.background._fade_layer.get_index(), "calques vectoriels ordonnés : rayons, décor fixe, effets, voile de bas")
+	_check(main.mine_view._static_bg_layer.get_index() < main.mine_view._dynamic_layer.get_index() and main.mine_view._dynamic_layer.get_index() < main.mine_view._static_fg_layer.get_index() and main.mine_view._static_fg_layer.get_index() < main.mine_view.block_view.get_index() and main.mine_view.block_view.get_index() < main.mine_view.fx.get_index(), "calques MineView ordonnés : décor fixe, éléments animés, textes fixes, cristal, effets")
+	var crystal = main.mine_view.block_view
+	crystal._resolve_palette()
+	var facet_ok: bool = crystal._verts.size() > 0 and crystal._facet_pts.size() == crystal._verts.size() * 3 and crystal._facet_idx.size() == crystal._verts.size() * 3 and crystal._facet_vcols.size() == crystal._verts.size() * 3 and crystal._diamond_buf.size() == 4 and crystal._sparkle_buf.size() == 8
+	_check(facet_ok, "facettes du cristal précalculées en triangles et tampons réutilisés")
+	_check(main.nav_buttons.size() == 5, "5 onglets de navigation")
+	_check(main._current_tab == "mine", "onglet initial = Mine")
+	_check(main._hud_labels.has("shards") and main._hud_labels.has("crystals") and main._hud_labels.has("stardust"), "pastilles HUD présentes")
+	_check(main.toast_layer.get_child_count() >= 1 and Game.load_note == "", "note de restauration affichée au démarrage")
+
+	# Accessibilité : noms des onglets et boutons icône, tailles HUD.
+	var expected_tabs := ["Mine", "Forge", "Reliques", "Étoiles", "Défis"]
+	var tabs_named := true
+	for i in main.nav_buttons.size():
+		if String(main.nav_buttons[i].accessibility_name) != String(expected_tabs[i]):
+			tabs_named = false
+	_check(tabs_named, "les 5 onglets ont un nom accessible")
+	_check(main._settings_btn != null and main._settings_btn.accessibility_name == "Réglages", "bouton icône Réglages nommé")
+	_check(main._biome_btn != null and String(main._biome_btn.accessibility_name).begins_with("Sanctuaire"), "bouton HUD Sanctuaire nommé")
+	_check(main._ritual_btn != null and main._ritual_btn.accessibility_name == "Rituel du jour", "bouton HUD Rituel du jour nommé")
+	_check(_font_size_of(main.hud, "ÉCLATS") == 24 and _font_size_of(main.hud, "SANCTUAIRE") == 24, "légendes du HUD agrandies à 24 px")
+	_check(main.hud.get_index() < main.panels_root.get_index() and main.panels_root.get_index() < main.nav_bar.get_index() \
+			and main.nav_bar.get_index() < main.modal_layer.get_index() and main.modal_layer.get_index() < main.toast_layer.get_index(), "ordre de lecture HUD, panneaux, onglets, modales, toasts")
+	_check(main.hud.z_index == 1 and main.modal_layer.z_index == 2 and main.toast_layer.z_index == 3, "ordre de dessin d'origine conservé par z_index")
+	_check(main.hud.get("a11y_hidden") == false and main.nav_bar.get("a11y_hidden") == false and main.panels_root.get("a11y_hidden") == false, "arrière-plan exposé aux lecteurs d'écran hors modale")
+
+	# Frappes.
+	for i in 6:
+		main.debug_tap()
+	await get_tree().process_frame
+	_check(int(Game.state.stats.taps) == 6, "6 frappes enregistrées")
+	_check(int(Game.state.shards) > 0, "éclats gagnés après frappes")
+
+	# Onglets.
+	var bg_layers_hidden := true
+	var bg_fade_visible := true
+	var bg_shader_frozen := true
+	for tab in ["forge", "relics", "stars", "quests"]:
+		main.show_tab(tab)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_check(main._current_tab == tab and main.panels_root.visible and main.panels_root.get_child_count() >= 2, "onglet %s construit" % tab)
+		var bg: AuroreBackground = main.background
+		if bg._fx_layer.visible or bg._rays_layer.visible or bg.is_processing():
+			bg_layers_hidden = false
+		if not bg._fade_layer.visible:
+			bg_fade_visible = false
+		var shader_t := float(bg._mat.get_shader_parameter("shader_time"))
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if not is_equal_approx(float(bg._mat.get_shader_parameter("shader_time")), shader_t):
+			bg_shader_frozen = false
+		var tab_buttons: Array = []
+		_collect_buttons(main, tab_buttons)
+		var unnamed := 0
+		for b in tab_buttons:
+			var btn := b as Button
+			if btn.is_visible_in_tree() and btn.text == "" and String(btn.accessibility_name) == "":
+				unnamed += 1
+		_check(unnamed == 0, "boutons visibles nommés pour TalkBack (onglet %s)" % tab)
+	_check(bg_layers_hidden and bg_fade_visible, "calques animés du fond masqués, voile de bas conservé et script arrêté hors onglet Mine")
+	_check(bg_shader_frozen, "temps du shader du fond figé hors onglet Mine")
+	main.show_tab("mine")
+	await get_tree().process_frame
+	_check(main._current_tab == "mine" and not main.panels_root.visible and main.mine_view.visible, "retour à l'onglet Mine")
+	Game.state.combo = 0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var mine_v = main.mine_view
+	var bg_paints0: int = mine_v._redraw_static_bg_count
+	var fg_paints0: int = mine_v._redraw_static_fg_count
+	var dyn_paints0: int = mine_v._redraw_dynamic_count
+	await get_tree().create_timer(0.15).timeout
+	_check(mine_v._redraw_static_bg_count == bg_paints0 and mine_v._redraw_static_fg_count == fg_paints0 and mine_v._redraw_dynamic_count > dyn_paints0, "au repos, les calques fixes de MineView restent en cache (seul le calque animé se met à jour)")
+	_check(main.background._fx_layer.visible and main.background._rays_layer.visible and main.background._fade_layer.visible and main.background.is_processing(), "calques animés du fond réaffichés sur l'onglet Mine")
+	var bg_t0 := float(main.background._mat.get_shader_parameter("shader_time"))
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(float(main.background._mat.get_shader_parameter("shader_time")) > bg_t0, "temps du shader du fond relancé sur l'onglet Mine")
+
+	# Forge.
+	Game.state.shards = 500000
+	main.show_tab("forge")
+	await get_tree().process_frame
+	main._on_buy_upgrade("pickaxe")
+	await get_tree().process_frame
+	_check(Game.logic.upgrade_level(Game.state, "pickaxe") == 1, "achat Pic d'Aurore")
+	main._on_buy_upgrade("sentinel")
+	await get_tree().process_frame
+	_check(Game.logic.sentinel_active(Game.state), "achat Sentinelle")
+	main._on_buy_upgrade("fortune")
+	await get_tree().process_frame
+	_check(Game.logic.upgrade_level(Game.state, "fortune") == 1, "achat Veine dorée")
+
+	# Reliques.
+	Game.state.relics["plume"] = 1
+	Game.state.crystals = 100
+	main.show_tab("relics")
+	await get_tree().process_frame
+	_check(_font_size_of(main.panels_root, "Cristaux") == 27, "libellé Cristaux agrandi à 27 px")
+	_check(_font_size_of(main.panels_root, "Prochain niveau") == 28, "texte Prochain niveau agrandi à 28 px")
+	main._on_refine_relic("plume")
+	await get_tree().process_frame
+	_check(Game.logic.relic_level(Game.state, "plume") == 2, "affinage Plume de Phénix")
+
+	# Constellation.
+	Game.state.stardust = 20
+	main.show_tab("stars")
+	await get_tree().process_frame
+	main._on_buy_constellation("clarte")
+	await get_tree().process_frame
+	_check(Game.logic.constellation_level(Game.state, "clarte") == 1, "éveil Clarté")
+
+	# Défis.
+	Game.state.daily.taps = 150
+	Game.state.stats.blocks_broken = 1
+	main.show_tab("quests")
+	await get_tree().process_frame
+	_check(Game.logic.is_quest_claimable(Game.state, 0), "quête 0 terminée")
+	main._on_claim_quest(0)
+	await get_tree().process_frame
+	_check(bool(Game.state.quests.claimed[0]), "quête 0 réclamée")
+	main._on_claim_blessing()
+	await get_tree().process_frame
+	_check(String(Game.state.blessing.last_date) == Game.today(), "rituel du jour réclamé")
+	main._on_claim_achievement("first_break")
+	await get_tree().process_frame
+	_check(bool(Game.state.achievements_claimed.get("first_break", false)), "exploit réclamé")
+
+	# Modale des sanctuaires.
+	Game.state.shards = 10000
+	main._open_modal("biomes")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._modal_open and main._modal_kind == "biomes", "modale sanctuaires ouverte")
+	_check(_font_size_of(main.modal_layer, "Dureté") == 28, "stats de biome agrandies à 28 px")
+	_check(main._modal_close_btn.has_focus() and main.nav_buttons[0].get_focus_mode_with_override() == Control.FOCUS_NONE, "focus piégé dans la modale des sanctuaires")
+	main._on_unlock_biome(1)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(bool(Game.state.biomes_unlocked[1]) and int(Game.state.current_biome) == 1, "Canopée de Jade débloquée et visitée")
+	_check(not main._modal_open and main._current_tab == "mine", "modale fermée après déblocage")
+
+	# Réglages.
+	main._open_modal("settings")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._modal_open and main._modal_kind == "settings", "modale réglages ouverte")
+	_check(main._modal_close_btn != null and main._modal_close_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "croix de modale à la cible tactile 48 dp")
+	_check(main._modal_close_btn.accessibility_name == "Fermer" and main._modal_close_btn.accessibility_description == "Fermer la fenêtre", "bouton icône Fermer nommé")
+	_check(main._modal_close_btn.has_focus(), "focus initial sur la croix de la modale")
+	_check(main.hud.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED and main.nav_bar.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED and main.panels_root.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED, "arrière-plan retiré du focus pendant la modale")
+	_check(bool(main.hud.get("a11y_hidden")) and bool(main.nav_bar.get("a11y_hidden")) and bool(main.panels_root.get("a11y_hidden")), "arrière-plan masqué aux lecteurs d'écran pendant la modale")
+	_check(main.nav_buttons[0].get_focus_mode_with_override() == Control.FOCUS_NONE and main._settings_btn.get_focus_mode_with_override() == Control.FOCUS_NONE, "contrôles d'arrière-plan non focalisables pendant la modale")
+	var cur: Control = main._modal_close_btn
+	var trapped := true
+	var returned := false
+	for step in 12:
+		var next_path: NodePath = cur.focus_next
+		var nxt: Node = cur.get_node_or_null(next_path)
+		if nxt == null or not (nxt is Control) or not main.modal_layer.is_ancestor_of(nxt):
+			trapped = false
+			break
+		cur = nxt as Control
+		if step >= 2 and cur == main._modal_close_btn:
+			returned = true
+			break
+	_check(trapped and returned, "focus circulaire piégé dans la modale")
+	_check(_font_size_of(main.modal_layer, "Coups, cristaux") == 28, "description de réglage agrandie à 28 px")
+	_check(_font_size_of(main.modal_layer, "Touche le cristal") == 30, "aide Comment jouer agrandie à 30 px")
+	_check(_font_size_of(main.modal_layer, "sauvegarde automatique") == 26, "pied de page des réglages agrandi à 26 px")
+	var toggle_btn := _find_button(main.modal_layer, "Activé")
+	_check(toggle_btn != null and toggle_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "interrupteur à la cible tactile 48 dp")
+	var sfx_toggle := _find_named_button(main.modal_layer, "Effets sonores")
+	_check(sfx_toggle != null and sfx_toggle.text == "Activé" and String(sfx_toggle.accessibility_description) == "", "interrupteur Effets sonores nommé sans description dupliquée")
+	_check(_find_named_button(main.modal_layer, "Musique") != null and _find_named_button(main.modal_layer, "Vibrations") != null, "interrupteurs Musique et Vibrations nommés")
+	# Vrais événements clavier : Tab, Maj+Tab et flèches restent dans la modale.
+	_send_key(KEY_TAB)
+	await get_tree().process_frame
+	var focus_after_tab: Control = get_viewport().gui_get_focus_owner()
+	_check(focus_after_tab != null and focus_after_tab != main._modal_close_btn and main.modal_layer.is_ancestor_of(focus_after_tab), "Tab déplace le focus dans la modale")
+	_check(focus_after_tab is Button and (focus_after_tab as Button).text == "Activé", "Tab atteint le premier interrupteur")
+	_send_key(KEY_TAB, true)
+	await get_tree().process_frame
+	_check(get_viewport().gui_get_focus_owner() == main._modal_close_btn, "Maj+Tab revient à la croix")
+	_send_key(KEY_TAB, true)
+	await get_tree().process_frame
+	var focus_prev: Control = get_viewport().gui_get_focus_owner()
+	_check(focus_prev != null and main.modal_layer.is_ancestor_of(focus_prev), "Maj+Tab depuis la croix boucle dans la modale")
+	_send_key(KEY_TAB)
+	await get_tree().process_frame
+	_check(get_viewport().gui_get_focus_owner() == main._modal_close_btn, "Tab boucle après le dernier contrôle")
+	var arrows_trapped := true
+	for arrow in [KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_LEFT]:
+		_send_key(arrow)
+		await get_tree().process_frame
+		var focus_arrow: Control = get_viewport().gui_get_focus_owner()
+		if focus_arrow == null or not main.modal_layer.is_ancestor_of(focus_arrow):
+			arrows_trapped = false
+	_check(arrows_trapped, "les flèches ne sortent pas de la modale")
+	# Le focus reste sur l'interrupteur après reconstruction de la modale.
+	toggle_btn.grab_focus()
+	main._on_setting("sfx", false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(not bool(Game.state.settings.sfx), "option SFX modifiée")
+	var toggled_btn := _find_button(main.modal_layer, "Désactivé")
+	_check(toggled_btn != null and toggled_btn.has_focus(), "focus conservé sur l'interrupteur modifié")
+	_check(toggled_btn != null and toggled_btn.accessibility_name == "Effets sonores", "nom accessible conservé après bascule")
+	# Modale imbriquée : réglages → confirmation de réinitialisation.
+	var reset_btn := _find_button(main.modal_layer, "Réinitialiser la partie")
+	_check(reset_btn != null, "bouton Réinitialiser présent dans les réglages")
+	if reset_btn != null:
+		reset_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._modal_open and main._modal_kind == "reset_confirm", "confirmation ouverte depuis les réglages")
+	_check(main._modal_close_btn.has_focus() and main.hud.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED, "focus piégé dans la modale imbriquée")
+	main.close_modal()
+	await get_tree().process_frame
+	_check(not main._modal_open, "modale réglages fermée")
+	_check(not bool(main.hud.get("a11y_hidden")) and not bool(main.nav_bar.get("a11y_hidden")) and not bool(main.panels_root.get("a11y_hidden")), "arrière-plan réexposé aux lecteurs d'écran après la modale")
+	_check(main.hud.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_INHERITED and main.nav_bar.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_INHERITED and main.panels_root.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_INHERITED, "focus de l'arrière-plan restauré après la modale")
+	_check(main.nav_buttons[0].get_focus_mode_with_override() != Control.FOCUS_NONE, "onglets focalisables après la modale")
+	_check(main.nav_buttons[0].has_focus(), "focus rendu à l'onglet actif après la modale")
+
+	# Renaissance.
+	Game.state.run_shards_earned = 15000000
+	main.show_tab("stars")
+	await get_tree().process_frame
+	main._on_prestige_pressed()
+	await get_tree().process_frame
+	_check(main._modal_open and main._modal_kind == "prestige_confirm", "confirmation Renaissance ouverte")
+	_check(main._modal_close_btn.has_focus() and main.panels_root.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED, "modale Renaissance depuis Étoiles : arrière-plan neutralisé")
+	main._confirm_prestige()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(int(Game.state.stats.prestiges) == 1 and int(Game.state.stardust) >= 20, "Renaissance effectuée")
+	_check(main._current_tab == "mine", "retour à la Mine après Renaissance")
+	_check(main.panels_root.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_INHERITED and main.nav_buttons[0].has_focus(), "focus restauré sur Mine après Renaissance")
+
+	# Butin hors-ligne.
+	main._open_offline_modal({"seconds": 3600, "shards": 1234, "rate": 0.34})
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._modal_open and main._modal_kind == "offline", "modale hors-ligne ouverte")
+	main.close_modal()
+	await get_tree().process_frame
+
+	# Réinitialisation.
+	main._open_modal("reset_confirm")
+	await get_tree().process_frame
+	main._on_reset_confirm()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(int(Game.state.stats.taps) == 0 and int(Game.state.stats.prestiges) == 0, "réinitialisation complète")
+
+	# Entrée tactile simulée sur la zone de minage.
+	var ev := InputEventScreenTouch.new()
+	ev.index = 0
+	ev.pressed = true
+	ev.position = Vector2(540, 900)
+	main._unhandled_input(ev)
+	await get_tree().process_frame
+	_check(int(Game.state.stats.taps) == 1, "toucher simulé dans la zone de minage")
+
+	# Pastilles Forge, Reliques et Sanctuaire (cache réel de _refresh_hud).
+	_check(not main.nav_buttons[1].badge and not main.nav_buttons[2].badge, "Forge et Reliques sans pastille au départ")
+	_check(main._biome_badge != null and not main._biome_badge.visible, "Sanctuaire sans pastille au départ")
+	_check(main.nav_buttons[1].accessibility_name == "Forge" and main.nav_buttons[1].accessibility_description == "", "onglet Forge nommé pour les lecteurs d'écran")
+	Game.state.shards = 24
+	main._refresh_hud()
+	_check(not main.nav_buttons[1].badge, "pastille Forge masquée à un éclat près")
+	Game.state.shards = 25
+	main._refresh_hud()
+	_check(main.nav_buttons[1].badge, "pastille Forge visible quand une amélioration est achetable")
+	_check(main.nav_buttons[1].accessibility_description == "Action disponible", "pastille Forge annoncée aux lecteurs d'écran")
+	main._on_buy_upgrade("pickaxe")
+	await get_tree().process_frame
+	_check(not main.nav_buttons[1].badge and int(Game.state.shards) == 0, "pastille Forge disparue après l'achat")
+	Game.state.relics["plume"] = 1
+	Game.state.crystals = 7
+	main._refresh_hud()
+	_check(not main.nav_buttons[2].badge, "pastille Reliques masquée si cristaux insuffisants")
+	Game.state.crystals = 8
+	main._refresh_hud()
+	_check(main.nav_buttons[2].badge, "pastille Reliques visible quand un affinage est possible")
+	main._on_refine_relic("plume")
+	await get_tree().process_frame
+	_check(not main.nav_buttons[2].badge and int(Game.state.crystals) == 0, "pastille Reliques disparue après l'affinage")
+	Game.state.shards = int(GameData.biome(1).unlock_cost) - 1
+	main._refresh_hud()
+	_check(not main._biome_badge.visible, "pastille Sanctuaire masquée à un éclat près")
+	Game.state.shards = int(GameData.biome(1).unlock_cost)
+	main._refresh_hud()
+	_check(main._biome_badge.visible, "pastille Sanctuaire visible quand un biome est achetable")
+	_check(main._biome_btn.accessibility_description == "Nouveau sanctuaire abordable", "pastille Sanctuaire annoncée aux lecteurs d'écran")
+	main._on_unlock_biome(1)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(not main._modal_open and main._current_tab == "mine", "retour à la Mine après déblocage")
+	_check(not main._biome_badge.visible, "pastille Sanctuaire disparue après le déblocage")
+	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
+	await get_tree().process_frame
+
+	# Indices après le premier filon et la première relique.
+	_check(not bool(Game.state.hint_forge_seen) and not bool(Game.state.hint_relic_seen), "indices non vus au départ")
+	Game.state.block.hp = 1.0
+	main.debug_tap()
+	await get_tree().process_frame
+	_check(bool(Game.state.hint_forge_seen) and int(Game.state.stats.blocks_broken) == 1, "indice Forge déclenché après le premier filon")
+	_check(_node_has_text(main.toast_layer, "éclats pour améliorer ton pic dans la Forge"), "seuil d'éclats affiché dans l'indice Forge")
+	main.debug_tap()
+	await get_tree().process_frame
+	var forge_hint_toasts := 0
+	for child in main.toast_layer.get_children():
+		if _node_has_text(child, "éclats pour améliorer ton pic dans la Forge") and not child.is_queued_for_deletion():
+			forge_hint_toasts += 1
+	_check(forge_hint_toasts == 1, "indice Forge affiché une seule fois")
+	Game.state.block.kind = "boss"
+	Game.state.block.hp = 1.0
+	Game.state.relics = {}
+	Game.state.per_biome[0].bosses = 0
+	main.debug_tap()
+	await get_tree().process_frame
+	var plume_lvl: int = Game.logic.relic_level(Game.state, "plume")
+	_check(plume_lvl == 1, "première relique obtenue")
+	_check(bool(Game.state.hint_relic_seen), "indice Reliques déclenché après la première relique")
+	_check(_node_has_text(main.toast_layer, "cristaux pour affiner ta relique dans l'onglet Reliques"), "seuil de cristaux affiché dans l'indice Reliques")
+
+	# Indice déclenché par la Sentinelle (chemin _process).
+	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
+	await get_tree().process_frame
+	Game.state.upgrades.sentinel = 1
+	Game.state.auto_timer = Game.logic.sentinel_interval(Game.state) - 0.01
+	Game.state.block.hp = 1.0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(bool(Game.state.hint_forge_seen) and int(Game.state.stats.blocks_broken) == 1, "indice Forge déclenché par la Sentinelle")
+
+	# Paliers visuels : seuils, noms, couleurs et helpers.
+	_check(VisualTiers.tier_for_level(0) == 1 and VisualTiers.tier_for_level(1) == 1 and VisualTiers.tier_for_level(2) == 2 and VisualTiers.tier_for_level(5) == 3 and VisualTiers.tier_for_level(9) == 4 and VisualTiers.tier_for_level(14) == 5 and VisualTiers.tier_for_level(99) == 5, "seuils de palier par amélioration")
+	_check(VisualTiers.tier_for_level(13) == 4 and VisualTiers.tier_for_level(14) == 5, "bornes 13/14 du palier d'amélioration")
+	_check(VisualTiers.global_tier({"upgrades": {"pickaxe": 29}}) == 3 and VisualTiers.global_tier({"upgrades": {"pickaxe": 30}}) == 4 and VisualTiers.global_tier({"upgrades": {"pickaxe": 49}}) == 4 and VisualTiers.global_tier({"upgrades": {"pickaxe": 50}}) == 5, "bornes 29/30 et 49/50 du palier d'aurore")
+	_check(VisualTiers.upgrade_name("pickaxe", 1) == "Bois d'aube" and VisualTiers.upgrade_name("pickaxe", 5) == "Lame stellaire" and VisualTiers.aurore_name(3) == "Cœur prismatique", "noms des paliers")
+	_check(VisualTiers.upgrade_color("fortune", 3) == Color("#FFE6A8") and VisualTiers.aurore_color(5) == Color("#FFF3C8"), "couleurs des paliers")
+	var tier_state := {"upgrades": {"pickaxe": 2, "resonance": 2, "sentinel": 1, "fortune": 1}, "relics": {"plume": 2, "graine": 1}}
+	_check(VisualTiers.global_tier(tier_state) == 2 and int(VisualTiers.global_summary(tier_state).tier) == 2 and is_equal_approx(float(VisualTiers.global_summary(tier_state).progress), 0.0), "palier d'aurore global au seuil de 6 niveaux")
+	tier_state.upgrades.sentinel = 14
+	var tier_map := VisualTiers.tiers_for_state(tier_state)
+	_check(VisualTiers.global_tier(tier_state) == 3 and int(tier_map.pickaxe) == 2 and int(tier_map.resonance) == 2 and int(tier_map.sentinel) == 5 and int(tier_map.fortune) == 1 and int(tier_map.aurore) == 3, "tiers_for_state complet")
+	_check(int(tier_map.relic_total) == 3 and (tier_map.relic_colors as Array).size() == 2, "gemmes de reliques comptées dans les paliers")
+	var fp_base := VisualTiers.fingerprint({"upgrades": {"pickaxe": 2}, "relics": {}})
+	var fp_same := VisualTiers.fingerprint({"upgrades": {"pickaxe": 4}, "relics": {}})
+	var fp_tier := VisualTiers.fingerprint({"upgrades": {"pickaxe": 2, "fortune": 4}, "relics": {}})
+	var fp_relic := VisualTiers.fingerprint({"upgrades": {"pickaxe": 2}, "relics": {"plume": 1}})
+	_check(fp_base == fp_same and fp_base != fp_tier and fp_base != fp_relic, "empreinte numérique des paliers (mêmes paliers, changement de palier ou de relique)")
+
+	# Paliers visuels : intégration Mine, décor, Forge, toasts et bannière.
+	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
+	main.mine_view.clear_banner_queue()
+	main.mine_view._banner_t = 0.0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main.mine_view.visual_tier("pickaxe") == 1 and main.mine_view.visual_tier("aurore") == 1 and main.background.aurore_tier == 1 and main.background.fortune_tier == 1, "paliers visuels au niveau 1 au départ")
+	_check(main.mine_view.block_view.fortune_tier == 1 and main.mine_view.block_view.relic_glints == 0, "cristal sans effets de palier au départ")
+	Game.state.shards = 5000000
+	main.show_tab("forge")
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "PALIER D'AURORE 1 / 5") and _node_has_text(main.panels_root, "Aurore naissante"), "carte Palier d'aurore affichée dans la Forge")
+	_check(_node_has_text(main.panels_root, "Palier 1 • Bois d'aube") and _node_has_text(main.panels_root, "Palier 1 • Écho"), "ligne de palier sur les cartes d'amélioration")
+	main._on_buy_upgrade("pickaxe")
+	await get_tree().process_frame
+	_check(Game.logic.upgrade_level(Game.state, "pickaxe") == 1 and main.mine_view.visual_tier("pickaxe") == 1, "palier 1 conservé au niveau 1")
+	main._on_buy_upgrade("pickaxe")
+	await get_tree().process_frame
+	_check(main.mine_view.visual_tier("pickaxe") == 2, "pickaxe passe au palier 2 au niveau 2")
+	_check(_node_has_text(main.toast_layer, "Palier 2 : Acier du matin"), "toast de montée de palier d'amélioration")
+	_check(_node_has_text(main.panels_root, "Palier 2 • Acier du matin"), "carte Forge mise à jour au palier 2")
+	Game.state.upgrades = {"pickaxe": 4, "resonance": 4, "sentinel": 3, "fortune": 4}
+	main._refresh_hud(true)
+	await get_tree().process_frame
+	_check(VisualTiers.total_upgrade_levels(Game.state) == 15 and main.mine_view.visual_tier("aurore") == 2 and main.background.aurore_tier == 2, "palier d'aurore 2 à 15 niveaux")
+	main.show_tab("forge")
+	await get_tree().process_frame
+	main._on_buy_upgrade("fortune")
+	await get_tree().process_frame
+	_check(main.mine_view.visual_tier("fortune") == 3 and main.mine_view.block_view.fortune_tier == 3, "Fortune passe au palier 3 et dore le cristal")
+	_check(main.mine_view.visual_tier("aurore") == 3 and main.background.aurore_tier == 3, "palier d'aurore 3 atteint au niveau total 16")
+	_check(_node_has_text(main.toast_layer, "Palier 3 : Fil d'or") and _node_has_text(main.toast_layer, "Palier d'aurore 3 : Cœur prismatique"), "toasts de montée de palier Fortune et Aurore")
+	_check(int(main._pending_aurore_tier) == 3, "bannière d'aurore en attente au retour à la Mine")
+	main.show_tab("mine")
+	await get_tree().process_frame
+	_check(int(main._pending_aurore_tier) == 0 and main.mine_view._banner_title == "PALIER D'AURORE 3" and main.mine_view._banner_sub == "Cœur prismatique", "bannière de palier d'aurore affichée dans la Mine")
+	# Affinage réel d'une relique : une gemme de plus en orbite autour du cristal.
+	Game.state.relics = {}
+	Game.state.relics["plume"] = 1
+	Game.state.crystals = 1000
+	main.show_tab("relics")
+	await get_tree().process_frame
+	main._on_refine_relic("plume")
+	await get_tree().process_frame
+	_check(Game.logic.relic_level(Game.state, "plume") == 2 and main.mine_view.block_view.relic_glints == 2 and (main.mine_view.block_view.relic_colors as Array).size() == 1, "affinage réel d'une relique ajoute des gemmes en orbite")
+	Game.state.relics = {"plume": 2, "graine": 2, "boussole": 2, "comete": 2, "oeil": 2}
+	main._refresh_hud(true)
+	await get_tree().process_frame
+	_check(main.mine_view.block_view.relic_glints == 10 and (main.mine_view.block_view.relic_colors as Array).size() == 5, "gemmes de reliques en orbite sur le cristal")
+	Game.state.upgrades = {"pickaxe": 14, "resonance": 14, "sentinel": 14, "fortune": 14}
+	main._refresh_hud(true)
+	await get_tree().process_frame
+	_check(main.mine_view.visual_tier("pickaxe") == 5 and main.mine_view.visual_tier("aurore") == 5 and main.background.aurore_tier == 5 and main.background.fortune_tier == 5 and main.mine_view.block_view.fortune_tier == 5, "paliers 5 appliqués à la Mine, au décor et au cristal")
+	# Pioche : les 5 paliers sont couverts et la branche critique est exercée.
+	var tier_levels := [0, 2, 5, 9, 14]
+	for i in 5:
+		var lvl: int = int(tier_levels[i])
+		main.mine_view.set_visual_tiers({"pickaxe": VisualTiers.tier_for_level(lvl), "resonance": 1, "sentinel": 1, "fortune": 1, "aurore": 1, "relic_total": 0, "relic_colors": []})
+		await get_tree().process_frame
+		_check(main.mine_view.visual_tier("pickaxe") == i + 1 and main.mine_view.pickaxe._mats.size() == 5 and main.mine_view.pickaxe._star_buf.size() == 8, "pioche : palier %d prêt à dessiner" % (i + 1))
+	main.mine_view._swing_t = 1.0
+	main.mine_view.play_tap({"damage": 12.0, "crit": true, "broke": false})
+	await get_tree().process_frame
+	_check(main.mine_view._swing_crit and main.mine_view._swing_t < 1.0, "pioche : frappe critique avec traînée renforcée")
+	main.mine_view.play_tap({"damage": 12.0, "crit": false, "broke": false})
+	await get_tree().process_frame
+	_check(not main.mine_view._swing_crit, "pioche : frappe normale sans éclat critique")
+	main.mine_view._swing_t = 1.0
+	main.mine_view._swing_crit = false
+	main.mine_view.fx.clear_all()
+	main.mine_view._shake_power = 0.0
+	main.mine_view.set_visual_tiers(VisualTiers.tiers_for_state(Game.state))
+	await get_tree().process_frame
+
+	# Effets de combo : montée et maximum, intensité liée au palier de Résonance.
+	var mv = main.mine_view
+	_check(int(mv.combo_fx_params("rise", 5).sparks) > int(mv.combo_fx_params("rise", 1).sparks) and float(mv.combo_fx_params("rise", 5).radius) > float(mv.combo_fx_params("rise", 1).radius) and int(mv.combo_fx_params("rise", 5).rings) > int(mv.combo_fx_params("rise", 1).rings), "montée de combo : paramètres croissants avec la Résonance")
+	_check(int(mv.combo_fx_params("max", 5).rings) > int(mv.combo_fx_params("max", 1).rings) and int(mv.combo_fx_params("max", 5).burst) > int(mv.combo_fx_params("max", 1).burst) and float(mv.combo_fx_params("max", 5).flash) > float(mv.combo_fx_params("max", 1).flash) and float(mv.combo_fx_params("max", 5).shake) > float(mv.combo_fx_params("max", 1).shake) and int(mv.combo_fx_params("max", 5).text_size) > int(mv.combo_fx_params("max", 1).text_size), "combo maximal : paramètres croissants avec la Résonance")
+	_check(int(mv.combo_fx_params("hold", 5).sparks) > int(mv.combo_fx_params("hold", 1).sparks) and float(mv.combo_fx_params("hold", 5).radius) > float(mv.combo_fx_params("hold", 1).radius) and int(mv.combo_fx_params("rise", 99).sparks) == int(mv.combo_fx_params("rise", 5).sparks) and int(mv.combo_fx_params("rise", 0).sparks) == int(mv.combo_fx_params("rise", 1).sparks) and (mv.combo_fx_params("inconnu", 3) as Dictionary).is_empty(), "maximum maintenu, palier borné et type inconnu sans effet")
+	var count_text := func(needle: String) -> int:
+		var n := 0
+		for t in mv.fx._texts:
+			if String(t.text) == needle:
+				n += 1
+		return n
+	var tier_tiers := func(tier: int) -> Dictionary:
+		return {"pickaxe": 1, "resonance": tier, "sentinel": 1, "fortune": 1, "aurore": 1, "relic_total": 0, "relic_colors": []}
+	var rise_probe := func(tier: int, combo: int) -> Dictionary:
+		mv.fx.clear_all()
+		mv._combo_pulse = 0.0
+		mv._shake_power = 0.0
+		mv._swing_t = 1.0
+		mv.set_visual_tiers(tier_tiers.call(tier))
+		mv.play_tap({"damage": 10.0, "crit": false, "broke": false, "combo": combo, "combo_prev": combo - 1, "combo_raised": true, "combo_max": 40, "combo_maxed": false})
+		var max_r := 0.0
+		for r in mv.fx._rings:
+			max_r = maxf(max_r, float(r.max_radius))
+		return {"pulse": float(mv._combo_pulse), "rings": mv.fx._rings.size(), "particles": mv.fx._particles.size(), "radius": max_r, "text": int(count_text.call("COMBO %d" % combo)) > 0}
+	var rise_lo: Dictionary = rise_probe.call(1, 13)
+	var rise_hi: Dictionary = rise_probe.call(5, 15)
+	_check(float(rise_hi.pulse) > float(rise_lo.pulse) and int(rise_hi.rings) > int(rise_lo.rings) and int(rise_hi.particles) > int(rise_lo.particles) and float(rise_hi.radius) > float(rise_lo.radius) and bool(rise_hi.text) and not bool(rise_lo.text), "montée de combo : anneaux, éclats et impulsion renforcés du palier 1 au palier 5, jalon « COMBO 15 »")
+	var max_probe := func(tier: int) -> Dictionary:
+		mv.fx.clear_all()
+		mv._combo_pulse = 0.0
+		mv._shake_power = 0.0
+		mv._swing_t = 1.0
+		mv.set_visual_tiers(tier_tiers.call(tier))
+		mv.play_tap({"damage": 10.0, "crit": false, "broke": false, "combo": 40, "combo_prev": 39, "combo_raised": true, "combo_max": 40, "combo_maxed": true})
+		var max_r := 0.0
+		for r in mv.fx._rings:
+			max_r = maxf(max_r, float(r.max_radius))
+		return {"pulse": float(mv._combo_pulse), "rings": mv.fx._rings.size(), "particles": mv.fx._particles.size(), "radius": max_r, "flash": float(mv.fx._flash_life), "shake": float(mv._shake_power), "text": int(count_text.call("COMBO MAX")) > 0}
+	var max_lo: Dictionary = max_probe.call(1)
+	var max_mid: Dictionary = max_probe.call(3)
+	var max_hi: Dictionary = max_probe.call(5)
+	_check(bool(max_lo.text) and bool(max_hi.text) and float(max_hi.pulse) > float(max_mid.pulse) and float(max_mid.pulse) > float(max_lo.pulse) and int(max_hi.rings) > int(max_mid.rings) and int(max_mid.rings) > int(max_lo.rings) and int(max_hi.particles) > int(max_lo.particles) and float(max_hi.radius) > float(max_lo.radius) and float(max_hi.flash) > float(max_lo.flash) and float(max_hi.shake) > float(max_lo.shake), "combo maximal : ondes, gerbe, texte « COMBO MAX », flash et secousse croissants avec la Résonance")
+	mv.fx.clear_all()
+	mv._combo_pulse = 0.0
+	mv._shake_power = 0.0
+	mv._swing_t = 1.0
+	mv.set_visual_tiers(tier_tiers.call(3))
+	mv.play_tap({"damage": 10.0, "crit": false, "broke": false, "combo": 40, "combo_prev": 40, "combo_raised": false, "combo_max": 40, "combo_maxed": true})
+	_check(int(count_text.call("COMBO MAX")) == 0 and mv.fx._texts.size() == 1 and mv.fx._rings.size() == 2 and mv.fx._particles.size() < int(max_lo.particles) and float(mv._combo_pulse) > 0.0 and mv.fx._flash_life <= 0.0, "maximum maintenu : écho discret sans texte ni flash")
+	# Chaîne réelle : deux taps consécutifs font monter le combo et déclenchent l'impulsion.
+	main.show_tab("mine")
+	await get_tree().process_frame
+	mv.set_visual_tiers(VisualTiers.tiers_for_state(Game.state))
+	mv.fx.clear_all()
+	mv._combo_pulse = 0.0
+	mv._shake_power = 0.0
+	mv._swing_t = 1.0
+	Game.state.combo = 0
+	Game.state.last_hit_time = -1000.0
+	Game.state.block.hp = 1.0e12
+	Game.state.block.max_hp = 1.0e12
+	Game.state.fever_meter = 0.0
+	Game.state.fever_end = Game.now() + 60.0
+	main.debug_tap()
+	var pulse_first: float = float(mv._combo_pulse)
+	main.debug_tap()
+	_check(int(Game.state.combo) == 2 and is_equal_approx(pulse_first, 0.0) and float(mv._combo_pulse) > 0.0 and mv.fx._rings.size() >= 4, "taps réels : la montée de combo déclenche l'impulsion de la carte")
+	# Poursuite réelle jusqu'au maximum (Résonance 14 : 40 + 6 × 14 = 124).
+	for i in 122:
+		main.debug_tap()
+	var max_count := int(count_text.call("COMBO MAX"))
+	_check(int(Game.state.combo) == 124 and float(mv._combo_pulse) > 1.0 and mv.fx._flash_life > 0.0 and float(mv._shake_power) >= 20.0 and max_count >= 1, "taps réels : la chaîne jusqu'au combo maximum déclenche ondes, flash et secousse")
+	main.debug_tap()
+	_check(int(Game.state.combo) == 124 and int(count_text.call("COMBO MAX")) == max_count, "taps réels : le maximum maintenu n'ajoute pas de second « COMBO MAX »")
+	await get_tree().create_timer(0.15).timeout
+	_check(float(mv._combo_pulse) < 1.7 and float(mv._combo_pulse) > 0.0, "impulsion de combo : décroissance progressive après le coup")
+	await get_tree().process_frame
+	mv.fx.clear_all()
+	mv._combo_pulse = 0.0
+	mv._shake_power = 0.0
+	mv._swing_t = 1.0
+	mv.clear_banner_queue()
+	mv._banner_t = 0.0
+	Game.state.combo = 0
+	Game.state.last_hit_time = -1000.0
+	Game.state.fever_end = 0.0
+	Game.state.fever_meter = 0.0
+	mv.set_visual_tiers(VisualTiers.tiers_for_state(Game.state))
+	await get_tree().process_frame
+
+	await _test_off_tab_aging(main)
+	main.show_tab("forge")
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "PALIER D'AURORE 5 / 5") and _node_has_text(main.panels_root, "Éclat céleste"), "Forge affiche le palier d'aurore maximal")
+	_check(_node_has_text(main.panels_root, "Palier 5 • Lame stellaire") and _node_has_text(main.panels_root, "Palier 5 • Trésor céleste"), "Forge affiche les paliers d'amélioration maximaux")
+	# Shader du ciel allégé : deux octaves de bruit et chaleur de la Ruée à un seul échantillon.
+	var sky_code: String = (main.background._mat.shader as Shader).code
+	var fbm_start := sky_code.find("float fbm(")
+	var fbm_end := sky_code.find("\n}", fbm_start)
+	var fbm_body := sky_code.substr(fbm_start, fbm_end - fbm_start)
+	_check(fbm_start >= 0 and fbm_body.count("vnoise(") == 2 and not fbm_body.contains("for ("), "shader du ciel : bruit à deux octaves sans boucle")
+	var heat_start := sky_code.find("if (energy > 0.004)")
+	var heat_end := sky_code.find("\n\t}", heat_start)
+	var heat_body := sky_code.substr(heat_start, heat_end - heat_start)
+	_check(heat_start >= 0 and heat_body.count("vnoise(") == 1 and not heat_body.contains("fbm("), "shader du ciel : onde de chaleur de la Ruée à un seul échantillon de bruit")
+	# Uniform réel du shader d'aurore.
+	main.background.set_visual_tiers(4, 2, true)
+	_check(is_equal_approx(float(main.background._mat.get_shader_parameter("tier")), 3.0), "uniform tier du shader à 3 pour Aurore 4")
+	main.background.set_visual_tiers(5, 5, true)
+	_check(is_equal_approx(float(main.background._mat.get_shader_parameter("tier")), 4.0), "uniform tier du shader à 4 pour Aurore 5")
+
+	# Bannière d'aurore mise en file derrière une bannière de sanctuaire.
+	Game.state.shards = int(GameData.biome(1).unlock_cost) + 100
+	Game.state.biomes_unlocked[1] = false
+	Game.state.current_biome = 0
+	main._refresh_hud(true)
+	main._pending_aurore_tier = 2
+	main._on_unlock_biome(1)
+	await get_tree().process_frame
+	_check(main.mine_view._banner_title == "NOUVEAU SANCTUAIRE" and int(main._pending_aurore_tier) == 0 and main.mine_view._banner_queue.size() == 1, "bannière d'aurore mise en file derrière celle du sanctuaire")
+	main.mine_view._banner_t = 0.01
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main.mine_view._banner_title == "PALIER D'AURORE 2" and main.mine_view._banner_sub == "Voile d'opale", "bannière d'aurore affichée après celle du sanctuaire")
+
+	# Renaissance : retour aux paliers 1 et file de bannières vidée.
+	Game.state.run_shards_earned = 16000000
+	main.show_tab("stars")
+	await get_tree().process_frame
+	main._on_prestige_pressed()
+	await get_tree().process_frame
+	main._pending_aurore_tier = 3
+	main.mine_view.queue_banner("Test", "Test", Color.WHITE)
+	main._confirm_prestige()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(VisualTiers.total_upgrade_levels(Game.state) == 0 and main.mine_view.visual_tier("pickaxe") == 1 and main.mine_view.visual_tier("aurore") == 1 and main.background.aurore_tier == 1 and main.background.fortune_tier == 1 and main.mine_view.block_view.fortune_tier == 1, "Renaissance ramène les paliers visuels au niveau 1")
+	_check(int(main._pending_aurore_tier) == 0 and main.mine_view._banner_queue.is_empty(), "Renaissance vide la bannière d'aurore en attente")
+
+	# Réinitialisation : paliers, gemmes et bannière remis à zéro.
+	main._pending_aurore_tier = 4
+	main._open_modal("reset_confirm")
+	await get_tree().process_frame
+	main._on_reset_confirm()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(int(main._pending_aurore_tier) == 0 and main.mine_view._banner_queue.is_empty() and int(Game.state.stats.prestiges) == 0, "réinitialisation vide la bannière en attente")
+	_check(main.mine_view.visual_tier("pickaxe") == 1 and main.mine_view.visual_tier("aurore") == 1 and main.mine_view.block_view.fortune_tier == 1 and main.mine_view.block_view.relic_glints == 0 and (main.mine_view.block_view.relic_colors as Array).is_empty() and main.background.aurore_tier == 1 and main.background.fortune_tier == 1, "réinitialisation ramène les paliers et effets au niveau 1")
+
+	# Cibles tactiles : 48 dp (144 px logiques sur les écrans mobiles 2× à 3×).
+	main.show_tab("forge")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var forge_btn := _find_button(main.panels_root, "Améliorer")
+	_check(forge_btn != null and forge_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "boutons de panneau à la cible tactile 48 dp")
+	_check(_font_size_of(main.panels_root, "Dégâts du pic") == 27, "libellé de statistique agrandi à 27 px")
+	_check(main.nav_buttons[0].custom_minimum_size.y >= UiKit.TOUCH_MIN, "onglets de navigation à la cible tactile 48 dp")
+	main.show_tab("mine")
+	await get_tree().process_frame
+
+	# Zone sûre simulée : encoche en haut (96 px) et barre de gestes en bas (48 px).
+	var base_hud: float = main._hud_height
+	var base_nav: float = main._nav_height
+	var base_block_y: float = main.background._block_y
+	var insets: Dictionary = main._insets_from_safe_rect(Rect2i(0, 96, 1080, 1776), Vector2i(1080, 1920), Vector2(1080, 1920))
+	_check(is_equal_approx(float(insets.top), 96.0) and is_equal_approx(float(insets.bottom), 48.0), "conversion de la zone sûre")
+	main.debug_set_safe_insets(0.0, float(insets.top), 0.0, float(insets.bottom))
+	await get_tree().process_frame
+	_check(is_equal_approx(main._hud_height, base_hud + 96.0), "marge sûre haute appliquée au HUD")
+	_check(is_equal_approx(main._nav_height, base_nav + 48.0), "marge sûre basse appliquée à la navigation")
+	_check(is_equal_approx(float(main.mine_view.hud_height), main._hud_height) and is_equal_approx(float(main.mine_view.nav_height), main._nav_height), "MineView utilise les hauteurs sûres")
+	_check(is_equal_approx(main.background._block_y, main.background._compute_block_y(main.background.size.y)) and not is_equal_approx(main.background._block_y, base_block_y), "décor du fond recentré après changement des zones sûres")
+	_check(main._is_in_mine_area(Vector2(540.0, main._hud_height + 20.0)) and not main._is_in_mine_area(Vector2(540.0, main._hud_height - 20.0)), "zone de minage sous la zone sûre haute")
+
+	# Cas extrême : 144 px en haut et en bas (grande encoche + grande barre de gestes).
+	main.debug_set_safe_insets(0.0, 144.0, 0.0, 144.0)
+	await get_tree().process_frame
+	var combo: Rect2 = main.mine_view._combo_rect()
+	var sentinel: Rect2 = main.mine_view._sentinel_rect()
+	_check(combo.end.y <= sentinel.position.y - 8.0, "grandes zones sûres : Combo et Sentinelle sans chevauchement")
+	_check(sentinel.end.y <= 1920.0 - main._nav_height - 4.0, "grandes zones sûres : Sentinelle au-dessus de la navigation")
+	main.debug_set_safe_insets(0.0, 0.0, 0.0, 0.0)
+	await get_tree().process_frame
+	_check(is_equal_approx(main._hud_height, base_hud) and is_equal_approx(main._nav_height, base_nav), "marges sûres réinitialisées")
+
+	await _test_sfx_music_gating()
+	await _test_autoload_music_toggle(main)
+
+	print("RÉSULTAT UI: %d réussis, %d échoués" % [_ok, _fail])
+	get_tree().quit(0 if _fail == 0 else 1)

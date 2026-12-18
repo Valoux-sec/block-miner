@@ -1,0 +1,1280 @@
+extends Control
+## Scène principale de Block Miner : HUD, onglets, modales, entrées et boucle de jeu.
+
+const HUD_H := UiKit.HUD_HEIGHT
+const NAV_H := UiKit.NAV_HEIGHT
+const A11Y_GROUP = preload("res://scripts/ui/a11y_group.gd")
+const TABS := [
+	{"id": "mine", "label": "Mine", "icon": "pickaxe"},
+	{"id": "forge", "label": "Forge", "icon": "hammer"},
+	{"id": "relics", "label": "Reliques", "icon": "gem"},
+	{"id": "stars", "label": "Étoiles", "icon": "star"},
+	{"id": "quests", "label": "Défis", "icon": "trophy"},
+]
+
+var background: AuroreBackground
+var mine_view: MineView
+var hud: Control
+var panels_root: Control
+var nav_bar: PanelContainer
+var modal_layer: Control
+var toast_layer: VBoxContainer
+var nav_buttons: Array = []
+
+var _current_tab := "mine"
+var _modal_open := false
+var _modal_kind := ""
+var _modal_close_btn: Button
+var _offline_info: Dictionary = {}
+var _last_biome := -1
+var _panel_scroll_pos := 0
+var _hud_labels: Dictionary = {}
+var _hud_cache: Dictionary = {}
+var _tiers_fp := -1
+var _hud_timer := 0.0
+var _pending_aurore_tier := 0
+var _biome_name_label: Label
+var _ritual_name_label: Label
+var _ritual_badge: PanelContainer
+var _biome_badge: PanelContainer
+var _biome_btn: Button
+var _ritual_btn: Button
+var _settings_btn: Button
+var _modal_restore_focus_id := ""
+var _hud_margin: MarginContainer
+var _nav_margin: MarginContainer
+var _hud_scrim: ColorRect
+var _hud_height := HUD_H
+var _nav_height := NAV_H
+var _safe_left := 0.0
+var _safe_top := 0.0
+var _safe_right := 0.0
+var _safe_bottom := 0.0
+var _debug_safe_insets: Dictionary = {}
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	theme = UiKit.make_theme()
+
+	background = AuroreBackground.new()
+	add_child(background)
+	mine_view = MineView.new()
+	add_child(mine_view)
+
+	# HUD avant les panneaux : l'ordre de l'arbre est l'ordre de lecture des lecteurs d'écran.
+	# Le z_index conserve le rendu d'origine (HUD sur les panneaux, modale puis toasts au-dessus).
+	_build_hud()
+	hud.set_script(A11Y_GROUP)
+	hud.z_index = 1
+
+	panels_root = Control.new()
+	panels_root.set_script(A11Y_GROUP)
+	panels_root.anchor_left = 0.0
+	panels_root.anchor_right = 1.0
+	panels_root.anchor_top = 0.0
+	panels_root.anchor_bottom = 1.0
+	panels_root.offset_left = 0.0
+	panels_root.offset_right = 0.0
+	panels_root.offset_top = _hud_height
+	panels_root.offset_bottom = -_nav_height
+	panels_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(panels_root)
+
+	_build_nav()
+
+	modal_layer = Control.new()
+	modal_layer.anchor_left = 0.0
+	modal_layer.anchor_right = 1.0
+	modal_layer.anchor_top = 0.0
+	modal_layer.anchor_bottom = 1.0
+	modal_layer.offset_left = 0.0
+	modal_layer.offset_right = 0.0
+	modal_layer.offset_top = 0.0
+	modal_layer.offset_bottom = 0.0
+	modal_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	modal_layer.visible = false
+	modal_layer.z_index = 2
+	add_child(modal_layer)
+
+	toast_layer = VBoxContainer.new()
+	toast_layer.anchor_left = 0.5
+	toast_layer.anchor_right = 0.5
+	toast_layer.anchor_top = 0.0
+	toast_layer.anchor_bottom = 0.0
+	toast_layer.offset_left = -480.0
+	toast_layer.offset_right = 480.0
+	toast_layer.offset_top = _hud_height + 10.0
+	toast_layer.offset_bottom = _hud_height + 430.0
+	toast_layer.alignment = BoxContainer.ALIGNMENT_BEGIN
+	toast_layer.add_theme_constant_override("separation", 10)
+	toast_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_layer.z_index = 3
+	add_child(toast_layer)
+
+	_apply_safe_layout(_compute_safe_insets())
+	resized.connect(_on_root_resized)
+
+	Game.state_changed.connect(_on_state_changed)
+	Game.daily_changed.connect(_on_daily_changed)
+	Game.settings_changed.connect(_on_settings_changed)
+	Game.offline_ready.connect(_on_offline_ready)
+
+	Sfx.apply_settings(Game.state.settings)
+	_last_biome = int(Game.state.current_biome)
+	background.set_biome(_last_biome, true)
+	mine_view.game_state = Game.state
+	show_tab("mine")
+	call_deferred("_show_startup_note")
+	call_deferred("_check_startup_offline")
+	call_deferred("_on_root_resized")
+	set_process(true)
+
+
+# ---------------------------------------------------------------------------
+# Zones sûres (encoche, barre de gestes)
+# ---------------------------------------------------------------------------
+
+func _compute_safe_insets() -> Dictionary:
+	if not _debug_safe_insets.is_empty():
+		return _debug_safe_insets
+	if not (OS.has_feature("android") or OS.has_feature("ios")):
+		return {"left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0}
+	var safe: Rect2i = DisplayServer.get_display_safe_area()
+	var win_size: Vector2i = DisplayServer.window_get_size()
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	return _insets_from_safe_rect(safe, win_size, vp)
+
+
+func _insets_from_safe_rect(safe: Rect2i, win_size: Vector2i, vp: Vector2) -> Dictionary:
+	var out := {"left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0}
+	if win_size.x <= 0 or win_size.y <= 0 or vp.x <= 0.0 or vp.y <= 0.0:
+		return out
+	if safe.size.x <= 0 or safe.size.y <= 0:
+		return out
+	var sx: float = vp.x / float(win_size.x)
+	var sy: float = vp.y / float(win_size.y)
+	# La zone sûre est exprimée en pixels physiques de l'écran.
+	out["left"] = clampf(float(safe.position.x) * sx, 0.0, vp.x * 0.25)
+	out["top"] = clampf(float(safe.position.y) * sy, 0.0, vp.y * 0.25)
+	out["right"] = clampf(float(win_size.x - safe.end.x) * sx, 0.0, vp.x * 0.25)
+	out["bottom"] = clampf(float(win_size.y - safe.end.y) * sy, 0.0, vp.y * 0.25)
+	return out
+
+
+func _apply_safe_layout(insets: Dictionary) -> void:
+	_safe_left = maxf(0.0, float(insets.get("left", 0.0)))
+	_safe_top = maxf(0.0, float(insets.get("top", 0.0)))
+	_safe_right = maxf(0.0, float(insets.get("right", 0.0)))
+	_safe_bottom = maxf(0.0, float(insets.get("bottom", 0.0)))
+	_hud_height = HUD_H + _safe_top
+	_nav_height = NAV_H + _safe_bottom
+	if panels_root != null:
+		panels_root.offset_left = _safe_left
+		panels_root.offset_right = -_safe_right
+		panels_root.offset_top = _hud_height
+		panels_root.offset_bottom = -_nav_height
+	if hud != null:
+		hud.offset_bottom = _hud_height
+	if _hud_scrim != null:
+		_hud_scrim.offset_bottom = _hud_height + 12.0
+	if _hud_margin != null:
+		_hud_margin.add_theme_constant_override("margin_left", 26 + int(round(_safe_left)))
+		_hud_margin.add_theme_constant_override("margin_right", 26 + int(round(_safe_right)))
+		_hud_margin.add_theme_constant_override("margin_top", int(round(20.0 + _safe_top)))
+	if nav_bar != null:
+		nav_bar.offset_top = -_nav_height
+		nav_bar.offset_bottom = 0.0
+	if _nav_margin != null:
+		_nav_margin.add_theme_constant_override("margin_left", 16 + int(round(_safe_left)))
+		_nav_margin.add_theme_constant_override("margin_right", 16 + int(round(_safe_right)))
+		_nav_margin.add_theme_constant_override("margin_bottom", int(round(18.0 + _safe_bottom)))
+	if toast_layer != null:
+		toast_layer.offset_top = _hud_height + 10.0
+		toast_layer.offset_bottom = _hud_height + 430.0
+	if background != null:
+		background.hud_height = _hud_height
+		background.nav_height = _nav_height
+		background.refresh_geometry()
+	if mine_view != null:
+		mine_view.hud_height = _hud_height
+		mine_view.nav_height = _nav_height
+	if _modal_open and modal_layer != null and modal_layer.visible:
+		_rebuild_modal()
+
+
+func _on_root_resized() -> void:
+	# La taille logique change avec l'écran : on recalcule les marges sûres.
+	_apply_safe_layout(_compute_safe_insets())
+
+
+func debug_set_safe_insets(left: float, top: float, right: float, bottom: float) -> void:
+	_debug_safe_insets = {"left": left, "top": top, "right": right, "bottom": bottom}
+	_apply_safe_layout(_compute_safe_insets())
+
+
+# ---------------------------------------------------------------------------
+# Construction du HUD
+# ---------------------------------------------------------------------------
+
+func _icon_button(icon_name: String, accessible_name: String, px: float = UiKit.TOUCH_MIN, variant: String = "ghost") -> Button:
+	var b := UiKit.make_button("", variant, px, 30, px)
+	b.accessibility_name = accessible_name
+	b.size_flags_horizontal = Control.SIZE_SHRINK_END
+	var ic := UiKit.make_icon(icon_name, UiKit.COL_TEXT, px * 0.5)
+	var half := px * 0.25
+	ic.anchor_left = 0.5
+	ic.anchor_right = 0.5
+	ic.anchor_top = 0.5
+	ic.anchor_bottom = 0.5
+	ic.offset_left = -half
+	ic.offset_top = -half
+	ic.offset_right = half
+	ic.offset_bottom = half
+	b.add_child(ic)
+	return b
+
+
+func _make_currency_pill(icon_name: String, caption: String, color: Color, key: String) -> PanelContainer:
+	var p := UiKit.make_panel(UiKit.box(Color(0.03, 0.055, 0.125, 0.88), 26, Color(color, 0.32), 2, 16, 10, true, 10))
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var row := UiKit.make_row(12)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	p.add_child(row)
+	var ic := UiKit.make_icon(icon_name, color, 42)
+	ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(ic)
+	var v := UiKit.make_col(0)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(v)
+	v.add_child(UiKit.make_label(caption, 24, UiKit.COL_MUTED, "bold"))
+	var val := UiKit.make_label("0", 44, color.lightened(0.2), "num")
+	v.add_child(val)
+	_hud_labels[key] = val
+	return p
+
+
+func _make_hud_badge(button: Button) -> PanelContainer:
+	var badge := PanelContainer.new()
+	badge.add_theme_stylebox_override("panel", UiKit.box(UiKit.COL_CORAL, 11, Color(1, 1, 1, 0.85), 2, 0, 0))
+	badge.custom_minimum_size = Vector2(22, 22)
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.anchor_left = 1.0
+	badge.anchor_right = 1.0
+	badge.anchor_top = 0.0
+	badge.anchor_bottom = 0.0
+	badge.offset_left = -30.0
+	badge.offset_right = -8.0
+	badge.offset_top = 8.0
+	badge.offset_bottom = 30.0
+	badge.visible = false
+	button.add_child(badge)
+	return badge
+
+
+func _make_hud_action(icon_name: String, caption: String, color: Color) -> Array:
+	var b := UiKit.make_button("", "ghost", 0.0, 30, UiKit.TOUCH_MIN)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.clip_contents = true
+	var m := UiKit.make_margin(16, 6, 14, 6)
+	m.anchor_left = 0.0
+	m.anchor_right = 1.0
+	m.anchor_top = 0.0
+	m.anchor_bottom = 1.0
+	m.offset_left = 0.0
+	m.offset_right = 0.0
+	m.offset_top = 0.0
+	m.offset_bottom = 0.0
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(m)
+	var row := UiKit.make_row(12)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	m.add_child(row)
+	var ic := UiKit.make_icon(icon_name, color, 36)
+	ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(ic)
+	var v := UiKit.make_col(0)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(v)
+	v.add_child(UiKit.make_label(caption, 24, UiKit.COL_MUTED, "bold"))
+	var val := UiKit.make_label("—", 31, UiKit.COL_TEXT, "bold")
+	val.clip_text = true
+	v.add_child(val)
+	return [b, val]
+
+
+func _build_hud() -> void:
+	hud = Control.new()
+	hud.anchor_left = 0.0
+	hud.anchor_right = 1.0
+	hud.anchor_top = 0.0
+	hud.anchor_bottom = 0.0
+	hud.offset_left = 0.0
+	hud.offset_right = 0.0
+	hud.offset_top = 0.0
+	hud.offset_bottom = _hud_height
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(hud)
+
+	_hud_scrim = UiKit.scrim_rect(false, _hud_height + 12.0, 0.95)
+	_hud_scrim.anchor_left = 0.0
+	_hud_scrim.anchor_right = 1.0
+	_hud_scrim.anchor_top = 0.0
+	_hud_scrim.anchor_bottom = 0.0
+	_hud_scrim.offset_left = 0.0
+	_hud_scrim.offset_right = 0.0
+	_hud_scrim.offset_top = 0.0
+	_hud_scrim.offset_bottom = _hud_height + 12.0
+	hud.add_child(_hud_scrim)
+
+	_hud_margin = UiKit.make_margin(26, 20, 26, 0)
+	_hud_margin.anchor_left = 0.0
+	_hud_margin.anchor_right = 1.0
+	_hud_margin.anchor_top = 0.0
+	_hud_margin.anchor_bottom = 1.0
+	_hud_margin.offset_left = 0.0
+	_hud_margin.offset_right = 0.0
+	_hud_margin.offset_top = 0.0
+	_hud_margin.offset_bottom = 0.0
+	hud.add_child(_hud_margin)
+	var v := UiKit.make_col(12)
+	_hud_margin.add_child(v)
+
+	# Ligne 1 : marque + réglages.
+	var brand := UiKit.make_row(12)
+	brand.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_child(brand)
+	var logo := UiKit.make_icon("crystal", UiKit.COL_GOLD, 44)
+	logo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	brand.add_child(logo)
+	var title := UiKit.make_label(GameData.GAME_TITLE, 38, UiKit.COL_GOLD_SOFT, "display")
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	brand.add_child(title)
+	var settings_btn := _icon_button("gear", "Réglages", UiKit.TOUCH_MIN)
+	_settings_btn = settings_btn
+	_settings_btn.accessibility_description = "Ouvrir les options"
+	settings_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	settings_btn.pressed.connect(_on_settings_pressed)
+	brand.add_child(settings_btn)
+
+	# Ligne 2 : monnaies.
+	var currencies := UiKit.make_row(12)
+	v.add_child(currencies)
+	currencies.add_child(_make_currency_pill("shard", "ÉCLATS", UiKit.COL_TEAL, "shards"))
+	currencies.add_child(_make_currency_pill("crystal", "CRISTAUX", UiKit.COL_VIOLET, "crystals"))
+	currencies.add_child(_make_currency_pill("star", "POUSSIÈRE", UiKit.COL_GOLD, "stardust"))
+
+	# Ligne 3 : sanctuaire + rituel.
+	var actions := UiKit.make_row(12)
+	v.add_child(actions)
+	var biome_parts: Array = _make_hud_action("map", "SANCTUAIRE", UiKit.COL_TEAL)
+	var biome_btn: Button = biome_parts[0]
+	_biome_btn = biome_btn
+	_biome_btn.accessibility_name = "Sanctuaire"
+	_biome_name_label = biome_parts[1]
+	biome_btn.pressed.connect(_on_biome_pressed)
+	actions.add_child(biome_btn)
+
+	var ritual_parts: Array = _make_hud_action("gift", "RITUEL DU JOUR", UiKit.COL_GOLD)
+	var ritual_btn: Button = ritual_parts[0]
+	_ritual_btn = ritual_btn
+	_ritual_btn.accessibility_name = "Rituel du jour"
+	_ritual_name_label = ritual_parts[1]
+	ritual_btn.pressed.connect(_on_ritual_pressed)
+	actions.add_child(ritual_btn)
+
+	_biome_badge = _make_hud_badge(biome_btn)
+	_ritual_badge = _make_hud_badge(ritual_btn)
+
+
+# ---------------------------------------------------------------------------
+# Navigation
+# ---------------------------------------------------------------------------
+
+func _build_nav() -> void:
+	nav_bar = PanelContainer.new()
+	nav_bar.set_script(A11Y_GROUP)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.022, 0.04, 0.09, 0.95)
+	sb.border_width_top = 2
+	sb.border_color = Color(1, 1, 1, 0.09)
+	sb.shadow_color = Color(0, 0, 0, 0.38)
+	sb.shadow_size = 18
+	sb.shadow_offset = Vector2(0, -6)
+	nav_bar.add_theme_stylebox_override("panel", sb)
+	nav_bar.anchor_left = 0.0
+	nav_bar.anchor_right = 1.0
+	nav_bar.anchor_top = 1.0
+	nav_bar.anchor_bottom = 1.0
+	nav_bar.offset_left = 0.0
+	nav_bar.offset_right = 0.0
+	nav_bar.offset_top = -_nav_height
+	nav_bar.offset_bottom = 0.0
+	nav_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(nav_bar)
+
+	_nav_margin = UiKit.make_margin(16, 14, 16, 18)
+	nav_bar.add_child(_nav_margin)
+	var row := UiKit.make_row(6)
+	_nav_margin.add_child(row)
+	for tab in TABS:
+		var nb := NavButton.new(String(tab.icon), String(tab.label))
+		nb.pressed.connect(_on_tab_pressed.bind(String(tab.id)))
+		row.add_child(nb)
+		nav_buttons.append(nb)
+
+
+func _update_nav_states(has_claim: bool, can_prestige: bool, can_forge: bool, can_relic: bool) -> void:
+	for i in nav_buttons.size():
+		var nb: NavButton = nav_buttons[i]
+		var id := String(TABS[i].id)
+		var badge := (id == "quests" and has_claim) or (id == "stars" and can_prestige) \
+			or (id == "forge" and can_forge) or (id == "relics" and can_relic)
+		nb.set_state(id == _current_tab, badge)
+
+
+func _update_visibility() -> void:
+	panels_root.visible = _current_tab != "mine"
+	mine_view.visible = _current_tab == "mine"
+	background.set_animating(_current_tab == "mine")
+
+
+func show_tab(tab_id: String, show_pending: bool = true) -> void:
+	if _modal_open:
+		return
+	if tab_id == _current_tab:
+		_update_visibility()
+		_refresh_hud(true)
+		if tab_id == "mine" and show_pending:
+			_show_pending_aurore_banner()
+		return
+	_current_tab = tab_id
+	_panel_scroll_pos = 0
+	_rebuild_panel()
+	_update_visibility()
+	_refresh_hud(true)
+	if tab_id == "mine" and show_pending:
+		_show_pending_aurore_banner()
+
+
+func _show_pending_aurore_banner() -> void:
+	if _pending_aurore_tier <= 0:
+		return
+	var pt := _pending_aurore_tier
+	_pending_aurore_tier = 0
+	mine_view.queue_banner("PALIER D'AURORE %d" % pt, VisualTiers.aurore_name(pt), VisualTiers.aurore_color(pt), 2.8)
+
+
+func _on_tab_pressed(tab_id: String) -> void:
+	if _modal_open or tab_id == _current_tab:
+		return
+	Sfx.play("ui")
+	show_tab(tab_id)
+
+
+func _rebuild_panel() -> void:
+	if panels_root.get_child_count() > 0:
+		for child in panels_root.get_children():
+			if child is ScrollContainer:
+				_panel_scroll_pos = int((child as ScrollContainer).scroll_vertical)
+				break
+	UiKit.clear_children(panels_root)
+	if _current_tab == "mine":
+		return
+	var veil := ColorRect.new()
+	veil.color = Color(0.02, 0.035, 0.085, 0.62)
+	veil.anchor_left = 0.0
+	veil.anchor_right = 1.0
+	veil.anchor_top = 0.0
+	veil.anchor_bottom = 1.0
+	veil.offset_left = 0.0
+	veil.offset_right = 0.0
+	veil.offset_top = 0.0
+	veil.offset_bottom = 0.0
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panels_root.add_child(veil)
+	var panel: Control = null
+	match _current_tab:
+		"forge":
+			panel = PanelBuilders.build_forge(Game.state, _on_buy_upgrade)
+		"relics":
+			panel = PanelBuilders.build_relics(Game.state, _on_refine_relic)
+		"stars":
+			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed)
+		"quests":
+			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday())
+	if panel != null:
+		panels_root.add_child(panel)
+		if panel is ScrollContainer:
+			(panel as ScrollContainer).set_deferred("scroll_vertical", _panel_scroll_pos)
+
+
+# ---------------------------------------------------------------------------
+# Boucle et entrées
+# ---------------------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	if Game.state.is_empty():
+		return
+	var now: float = Game.now()
+	var st: Dictionary = Game.state
+	var events: Array = []
+	if Game.logic.sentinel_active(st):
+		events = Game.tick(delta)
+	elif float(st.get("fever_end", 0.0)) > 0.0 and now >= float(st.fever_end):
+		st.fever_end = 0.0
+	mine_view.game_state = st
+	mine_view.current_time = now
+	if not events.is_empty():
+		var hints: Array = []
+		for ev in events:
+			mine_view.play_auto(ev)
+			if bool(ev.get("broke", false)):
+				Sfx.play("shatter", 0.9, -4.0)
+				if String(ev.get("kind", "")) == "boss":
+					Sfx.play("boss_defeat", 1.0, -3.0)
+			if bool(ev.get("fever_started", false)):
+				Sfx.play("fever")
+			if String(ev.get("relic_drop", "")) != "":
+				Sfx.play("relic")
+				var rd: Dictionary = GameData.relic(String(ev.relic_drop))
+				_toast("Relique trouvée : " + String(rd.get("name", "Relique")), "gold")
+			if bool(ev.get("boss_spawned", false)):
+				Sfx.play("boss_spawn", 0.95, -4.0)
+			var ev_hints: Array = ev.get("hints", [])
+			hints.append_array(ev_hints)
+		if not hints.is_empty():
+			_show_hints(hints)
+	var biome := int(st.current_biome)
+	if biome != _last_biome:
+		_last_biome = biome
+		background.set_biome(biome)
+	background.set_energy(1.0 if Game.logic.is_fever(st, now) else 0.0)
+	_hud_timer += delta
+	if not events.is_empty() or _hud_timer >= 0.1:
+		_hud_timer = 0.0
+		_refresh_hud()
+
+
+func _is_in_mine_area(pos: Vector2) -> bool:
+	return pos.y > _hud_height and pos.y < size.y - _nav_height
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _modal_open:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			close_modal()
+			get_viewport().set_input_as_handled()
+		return
+	if _current_tab != "mine":
+		return
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed and _is_in_mine_area(st.position):
+			_tap()
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and _is_in_mine_area(mb.position):
+			_tap()
+			get_viewport().set_input_as_handled()
+	elif event is InputEventKey:
+		var key := event as InputEventKey
+		if key.pressed and not key.echo and (key.keycode == KEY_SPACE or key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER):
+			_tap()
+			get_viewport().set_input_as_handled()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if _modal_open:
+			close_modal()
+		elif _current_tab != "mine":
+			show_tab("mine")
+		else:
+			Game.persist()
+			get_tree().quit()
+
+
+func _tap() -> void:
+	if _modal_open or _current_tab != "mine" or Game.state.is_empty():
+		return
+	var ev: Dictionary = Game.tap_now()
+	mine_view.game_state = Game.state
+	mine_view.current_time = Game.now()
+	mine_view.play_tap(ev)
+	var kind := String(ev.get("kind", "normal"))
+	if bool(ev.get("crit", false)):
+		Sfx.play("crit")
+	elif kind == "boss":
+		Sfx.play("boss_hit")
+	else:
+		Sfx.play("hit")
+	if bool(ev.get("broke", false)):
+		Sfx.play("shatter")
+		if kind == "boss":
+			Sfx.play("boss_defeat")
+		Game.vibrate(28 if kind == "boss" else 16)
+	else:
+		Game.vibrate(10 if bool(ev.get("crit", false)) else 6)
+	if bool(ev.get("fever_started", false)):
+		Sfx.play("fever")
+	if String(ev.get("relic_drop", "")) != "":
+		Sfx.play("relic")
+		var rd: Dictionary = GameData.relic(String(ev.relic_drop))
+		_toast("Relique trouvée : " + String(rd.get("name", "Relique")), "gold")
+	elif bool(ev.get("duplicate_relic", false)):
+		var cd := int(ev.get("duplicate_crystals", 0))
+		_toast("Relique déjà possédée : +%d cristal%s" % [cd, "s" if cd > 1 else ""], "violet")
+	if bool(ev.get("boss_spawned", false)):
+		Sfx.play("boss_spawn")
+	var tap_hints: Array = ev.get("hints", [])
+	_show_hints(tap_hints)
+	_refresh_hud()
+
+
+func _cheapest_relic_refine_cost() -> int:
+	var best := -1
+	for def in GameData.RELICS:
+		var cost: int = Game.logic.relic_refine_cost(Game.state, String(def.id))
+		if cost >= 0 and (best < 0 or cost < best):
+			best = cost
+	return best
+
+
+func _show_hints(hints: Array) -> void:
+	for hint in hints:
+		match String(hint):
+			"forge":
+				var forge_cost: int = Game.logic.get_upgrade_cost(Game.state, "pickaxe")
+				if forge_cost > 0 and int(Game.state.shards) < forge_cost:
+					_toast("Indice : %s éclats pour améliorer ton pic dans la Forge." % GameData.format_number(forge_cost), "gold", 6.0)
+				else:
+					_toast("Indice : va dans la Forge pour améliorer ton pic.", "gold", 6.0)
+			"relic":
+				var relic_cost: int = _cheapest_relic_refine_cost()
+				if relic_cost > 0 and int(Game.state.crystals) < relic_cost:
+					_toast("Indice : %d cristaux pour affiner ta relique dans l'onglet Reliques." % relic_cost, "violet", 6.0)
+				else:
+					_toast("Indice : affine ta relique dans l'onglet Reliques.", "violet", 6.0)
+
+
+# ---------------------------------------------------------------------------
+# HUD dynamique
+# ---------------------------------------------------------------------------
+
+func _refresh_hud(force: bool = false) -> void:
+	if Game.state.is_empty():
+		return
+	var st: Dictionary = Game.state
+	var vals := {
+		"shards": GameData.format_number(int(st.shards)),
+		"crystals": GameData.format_number(int(st.crystals)),
+		"stardust": GameData.format_number(int(st.stardust)),
+	}
+	for k in vals.keys():
+		if force or String(_hud_cache.get(k, "")) != String(vals[k]):
+			_hud_cache[k] = vals[k]
+			var lbl: Label = _hud_labels.get(k, null)
+			if lbl != null:
+				lbl.text = String(vals[k])
+	var biome_def := GameData.biome(int(st.current_biome))
+	var bname := String(biome_def.name)
+	if force or String(_hud_cache.get("biome", "")) != bname:
+		_hud_cache["biome"] = bname
+		if _biome_name_label != null:
+			_biome_name_label.text = bname
+	var preview: Dictionary = Game.logic.blessing_preview(st, Game.today(), Game.yesterday())
+	var claimable := bool(preview.claimable)
+	var rtxt := "Récompense prête" if claimable else "Revenez demain"
+	if force or String(_hud_cache.get("ritual", "")) != rtxt:
+		_hud_cache["ritual"] = rtxt
+		if _ritual_name_label != null:
+			_ritual_name_label.text = rtxt
+			_ritual_name_label.add_theme_color_override("font_color", UiKit.COL_GOLD if claimable else UiKit.COL_TEXT)
+	if _ritual_badge != null:
+		_ritual_badge.visible = claimable
+	var has_claim: bool = Game.logic.has_any_claim(st, Game.today(), Game.yesterday())
+	var can_p: bool = Game.logic.can_prestige(st)
+	var can_forge: bool = Game.logic.can_buy_any_upgrade(st)
+	var can_relic: bool = Game.logic.can_refine_any_relic(st)
+	var can_unlock: bool = Game.logic.can_unlock_any_biome(st)
+	if _biome_badge != null:
+		_biome_badge.visible = can_unlock
+	if _biome_btn != null:
+		_biome_btn.accessibility_name = "Sanctuaire, " + bname
+		_biome_btn.accessibility_description = "Nouveau sanctuaire abordable" if can_unlock else ""
+	if _ritual_btn != null:
+		_ritual_btn.accessibility_description = "Récompense prête" if claimable else "Revenez demain"
+	if force or _hud_cache.get("claim", null) != has_claim or _hud_cache.get("can_p", null) != can_p \
+			or _hud_cache.get("can_forge", null) != can_forge or _hud_cache.get("can_relic", null) != can_relic:
+		_hud_cache["claim"] = has_claim
+		_hud_cache["can_p"] = can_p
+		_hud_cache["can_forge"] = can_forge
+		_hud_cache["can_relic"] = can_relic
+		_update_nav_states(has_claim, can_p, can_forge, can_relic)
+	# Paliers visuels (pickaxe, Résonance, Sentinelle, Fortune, Aurore, reliques).
+	var tfp := VisualTiers.fingerprint(st)
+	if force or tfp != _tiers_fp:
+		var first := _tiers_fp == -1
+		_tiers_fp = tfp
+		var tiers := VisualTiers.tiers_for_state(st)
+		mine_view.set_visual_tiers(tiers)
+		background.set_visual_tiers(int(tiers.aurore), int(tiers.fortune), first)
+
+
+# ---------------------------------------------------------------------------
+# Signaux du jeu
+# ---------------------------------------------------------------------------
+
+func _on_state_changed() -> void:
+	_refresh_hud(true)
+	if _modal_open:
+		if _modal_kind == "biomes":
+			_rebuild_modal()
+		return
+	if _current_tab != "mine":
+		_rebuild_panel()
+
+
+func _on_daily_changed() -> void:
+	_refresh_hud(true)
+	if not _modal_open and _current_tab == "quests":
+		_rebuild_panel()
+
+
+func _on_settings_changed() -> void:
+	Sfx.apply_settings(Game.state.settings)
+	if _modal_open and _modal_kind == "settings":
+		_rebuild_modal()
+
+
+func _on_offline_ready(info: Dictionary) -> void:
+	if int(info.get("shards", 0)) > 0:
+		Game.consume_offline()
+		_open_offline_modal(info)
+
+
+func _show_startup_note() -> void:
+	if Game.load_note != "":
+		_toast(Game.load_note, "info")
+		Game.load_note = ""
+
+
+func _check_startup_offline() -> void:
+	if not Game.pending_offline.is_empty() and int(Game.pending_offline.get("shards", 0)) > 0:
+		var info: Dictionary = Game.consume_offline()
+		_open_offline_modal(info)
+
+
+# ---------------------------------------------------------------------------
+# Actions de jeu
+# ---------------------------------------------------------------------------
+
+func _on_buy_upgrade(id: String) -> void:
+	var before_tier := VisualTiers.upgrade_tier(Game.state, id)
+	var before_global := VisualTiers.global_tier(Game.state)
+	if Game.buy_upgrade(id):
+		Game.vibrate(12)
+		var after_tier := VisualTiers.upgrade_tier(Game.state, id)
+		var after_global := VisualTiers.global_tier(Game.state)
+		var leveled := after_tier > before_tier
+		Sfx.play("unlock" if leveled else "buy")
+		if leveled:
+			_toast("Palier %d : %s" % [after_tier, VisualTiers.upgrade_name(id, after_tier)], "teal", 2.8)
+		if after_global > before_global:
+			Sfx.play("unlock")
+			Game.vibrate(24)
+			_toast("Palier d'aurore %d : %s" % [after_global, VisualTiers.aurore_name(after_global)], "gold", 3.0)
+			if _current_tab == "mine":
+				mine_view.show_banner("PALIER D'AURORE %d" % after_global, VisualTiers.aurore_name(after_global), VisualTiers.aurore_color(after_global), 2.8)
+			else:
+				_pending_aurore_tier = after_global
+	else:
+		Sfx.play("error")
+
+
+func _on_refine_relic(id: String) -> void:
+	if Game.refine_relic(id):
+		Sfx.play("relic")
+		Game.vibrate(16)
+	else:
+		Sfx.play("error")
+
+
+func _on_buy_constellation(id: String) -> void:
+	if Game.buy_constellation(id):
+		Sfx.play("buy")
+		Game.vibrate(14)
+	else:
+		Sfx.play("error")
+
+
+func _on_prestige_pressed() -> void:
+	if Game.logic.can_prestige(Game.state):
+		_open_modal("prestige_confirm")
+	else:
+		Sfx.play("error")
+
+
+func _confirm_prestige() -> void:
+	close_modal()
+	_pending_aurore_tier = 0
+	mine_view.clear_banner_queue()
+	var reward: int = Game.prestige()
+	if reward > 0:
+		Sfx.play("prestige")
+		Game.vibrate(45)
+		show_tab("mine")
+		mine_view.show_banner("RENAISSANCE", "Poussière stellaire +%d" % reward, UiKit.COL_GOLD, 2.8)
+		_toast("Nouvelle ère commencée", "gold")
+	else:
+		Sfx.play("error")
+
+
+func _on_unlock_biome(idx: int) -> void:
+	if Game.unlock_biome(idx):
+		Sfx.play("unlock")
+		Game.vibrate(24)
+		var b: Dictionary = GameData.biome(idx)
+		close_modal()
+		show_tab("mine", false)
+		mine_view.show_banner("NOUVEAU SANCTUAIRE", String(b.name), Color(String(b.colors.primary)), 2.4)
+		_show_pending_aurore_banner()
+		_toast("Sanctuaire débloqué : " + String(b.name), "teal")
+	else:
+		Sfx.play("error")
+
+
+func _on_travel_biome(idx: int) -> void:
+	if Game.travel_biome(idx):
+		Sfx.play("ui")
+		var b: Dictionary = GameData.biome(idx)
+		close_modal()
+		show_tab("mine", false)
+		mine_view.show_banner("VOYAGE", String(b.name), Color(String(b.colors.primary)), 2.0)
+		_show_pending_aurore_banner()
+	else:
+		Sfx.play("error")
+
+
+func _on_claim_quest(index: int) -> void:
+	var res: Dictionary = Game.claim_quest(index)
+	if bool(res.get("ok", false)):
+		Sfx.play("claim")
+		Game.vibrate(18)
+		var cq := int(res.crystals)
+		_toast("Quête terminée : +%s éclats, +%d cristal%s" % [GameData.format_number(int(res.shards)), cq, "s" if cq > 1 else ""], "teal")
+	else:
+		Sfx.play("error")
+
+
+func _on_claim_blessing() -> void:
+	var res: Dictionary = Game.claim_blessing()
+	if bool(res.get("ok", false)):
+		Sfx.play("claim")
+		Game.vibrate(18)
+		var cb := int(res.crystals)
+		_toast("Rituel du jour : +%s éclats, +%d cristal%s" % [GameData.format_number(int(res.shards)), cb, "s" if cb > 1 else ""], "gold")
+	else:
+		Sfx.play("error")
+
+
+func _on_claim_achievement(id: String) -> void:
+	if Game.claim_achievement(id):
+		Sfx.play("claim")
+		Game.vibrate(18)
+		var def: Dictionary = GameData.achievement(id)
+		var ca := int(def.get("crystals", 0))
+		_toast("Exploit : +%d cristal%s" % [ca, "s" if ca > 1 else ""], "violet")
+	else:
+		Sfx.play("error")
+
+
+func _on_setting(key: String, value: bool) -> void:
+	Sfx.play("ui")
+	Game.set_setting(key, value)
+
+
+func _on_reset_confirm() -> void:
+	close_modal()
+	_pending_aurore_tier = 0
+	_tiers_fp = -1
+	mine_view.clear_banner_queue()
+	Game.reset_game()
+	Sfx.apply_settings(Game.state.settings)
+	_last_biome = 0
+	background.set_biome(0, true)
+	show_tab("mine")
+	_toast("Nouvelle partie commencée", "info")
+	Sfx.play("unlock")
+
+
+# ---------------------------------------------------------------------------
+# Modales
+# ---------------------------------------------------------------------------
+
+func _on_settings_pressed() -> void:
+	_open_modal("settings")
+
+
+func _on_biome_pressed() -> void:
+	_open_modal("biomes")
+
+
+func _on_ritual_pressed() -> void:
+	if _modal_open:
+		return
+	Sfx.play("ui")
+	show_tab("quests")
+
+
+func _open_modal(kind: String, play_sound: bool = true) -> void:
+	var was_open: bool = _modal_open
+	_modal_kind = kind
+	_modal_open = true
+	if not was_open:
+		_set_background_focus_enabled(false)
+	modal_layer.visible = true
+	modal_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	_rebuild_modal()
+	if play_sound:
+		Sfx.play("ui")
+
+
+func close_modal() -> void:
+	if not _modal_open:
+		return
+	_modal_open = false
+	_modal_kind = ""
+	_modal_close_btn = null
+	modal_layer.visible = false
+	modal_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiKit.clear_children(modal_layer)
+	_set_background_focus_enabled(true)
+	if _current_tab != "mine":
+		_rebuild_panel()
+	_refresh_hud(true)
+	call_deferred("_focus_active_nav")
+
+
+func _focus_active_nav() -> void:
+	for i in nav_buttons.size():
+		if String(TABS[i].id) == _current_tab:
+			var nb: NavButton = nav_buttons[i]
+			if is_instance_valid(nb) and nb.is_inside_tree():
+				nb.grab_focus()
+			return
+
+
+func _set_background_focus_enabled(enabled: bool) -> void:
+	# Hors focus clavier, l'arrière-plan est aussi masqué aux lecteurs d'écran pendant une modale.
+	if hud != null and is_instance_valid(hud):
+		hud.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED if enabled else Control.FOCUS_BEHAVIOR_DISABLED
+		hud.set("a11y_hidden", not enabled)
+	if nav_bar != null and is_instance_valid(nav_bar):
+		nav_bar.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED if enabled else Control.FOCUS_BEHAVIOR_DISABLED
+		nav_bar.set("a11y_hidden", not enabled)
+	if panels_root != null and is_instance_valid(panels_root):
+		panels_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED if enabled else Control.FOCUS_BEHAVIOR_DISABLED
+		panels_root.set("a11y_hidden", not enabled)
+
+
+func _collect_modal_buttons(node: Node, out: Array) -> void:
+	for child in node.get_children():
+		if child is BaseButton:
+			var b := child as BaseButton
+			if not b.disabled and b.focus_mode != Control.FOCUS_NONE and b.is_visible_in_tree():
+				out.append(b)
+		_collect_modal_buttons(child, out)
+
+
+func _trap_modal_focus() -> void:
+	if modal_layer == null:
+		return
+	var buttons: Array = []
+	_collect_modal_buttons(modal_layer, buttons)
+	var count := buttons.size()
+	if count == 0:
+		return
+	for i in count:
+		var b: BaseButton = buttons[i]
+		var next_btn: BaseButton = buttons[(i + 1) % count]
+		var prev_btn: BaseButton = buttons[(i - 1 + count) % count]
+		b.focus_next = b.get_path_to(next_btn)
+		b.focus_previous = b.get_path_to(prev_btn)
+
+
+func _find_modal_control(node: Node, focus_id: String) -> Control:
+	if node is Control and node.has_meta("focus_id") and String(node.get_meta("focus_id")) == focus_id:
+		var c := node as Control
+		var disabled: bool = c is BaseButton and (c as BaseButton).disabled
+		if c.focus_mode != Control.FOCUS_NONE and not disabled and c.is_visible_in_tree():
+			return c
+	for child in node.get_children():
+		var found := _find_modal_control(child, focus_id)
+		if found != null:
+			return found
+	return null
+
+
+func _setup_modal_focus() -> void:
+	if not _modal_open:
+		return
+	_trap_modal_focus()
+	var target: Control = _modal_close_btn
+	if _modal_restore_focus_id != "":
+		var found := _find_modal_control(modal_layer, _modal_restore_focus_id)
+		if found != null:
+			target = found
+	_modal_restore_focus_id = ""
+	if target != null and is_instance_valid(target) and target.is_inside_tree():
+		target.grab_focus()
+
+
+func _on_scrim_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			close_modal()
+	elif event is InputEventScreenTouch:
+		if (event as InputEventScreenTouch).pressed:
+			close_modal()
+
+
+func _modal_header(eyebrow: String, title: String, accent: Color) -> HBoxContainer:
+	var row := UiKit.make_row(16)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	var v := UiKit.make_col(2)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(v)
+	v.add_child(UiKit.make_label(eyebrow, 26, accent, "bold"))
+	v.add_child(UiKit.make_label(title, 44, UiKit.COL_TEXT, "display"))
+	var close_btn := _icon_button("close", "Fermer", UiKit.TOUCH_MIN)
+	close_btn.accessibility_description = "Fermer la fenêtre"
+	close_btn.set_meta("focus_id", "close")
+	close_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	close_btn.pressed.connect(close_modal)
+	row.add_child(close_btn)
+	_modal_close_btn = close_btn
+	return row
+
+
+func _rebuild_modal() -> void:
+	var focus_owner := get_viewport().gui_get_focus_owner()
+	_modal_restore_focus_id = ""
+	if focus_owner != null and modal_layer.is_ancestor_of(focus_owner) and focus_owner.has_meta("focus_id"):
+		_modal_restore_focus_id = String(focus_owner.get_meta("focus_id"))
+	UiKit.clear_children(modal_layer)
+	_modal_close_btn = null
+	var scrim := ColorRect.new()
+	scrim.color = Color(0.01, 0.02, 0.055, 0.80)
+	scrim.anchor_left = 0.0
+	scrim.anchor_right = 1.0
+	scrim.anchor_top = 0.0
+	scrim.anchor_bottom = 1.0
+	scrim.offset_left = 0.0
+	scrim.offset_right = 0.0
+	scrim.offset_top = 0.0
+	scrim.offset_bottom = 0.0
+	scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	scrim.gui_input.connect(_on_scrim_input)
+	modal_layer.add_child(scrim)
+
+	var center := CenterContainer.new()
+	center.anchor_left = 0.0
+	center.anchor_right = 1.0
+	center.anchor_top = 0.0
+	center.anchor_bottom = 1.0
+	center.offset_left = _safe_left
+	center.offset_right = -_safe_right
+	center.offset_top = _safe_top
+	center.offset_bottom = -_safe_bottom
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	modal_layer.add_child(center)
+
+	var panel := UiKit.make_panel(UiKit.box(Color(0.035, 0.062, 0.13, 0.985), 36, Color(1, 1, 1, 0.12), 2, 0, 0, true, 28), Vector2(960, 0))
+	center.add_child(panel)
+	var margin := UiKit.make_margin(40, 32, 40, 34)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(margin)
+	var body := UiKit.make_col(18)
+	margin.add_child(body)
+
+	match _modal_kind:
+		"biomes":
+			body.add_child(_modal_header("CARTE CÉLESTE", "Sanctuaires", UiKit.COL_TEAL))
+			body.add_child(UiKit.make_label("Chaque sanctuaire offre plus d'éclats, des filons plus résistants et un gardien unique.", 30, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var scroll := ScrollContainer.new()
+			scroll.custom_minimum_size = Vector2(0, 980)
+			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+			scroll.follow_focus = true
+			var vs := scroll.get_v_scroll_bar()
+			vs.custom_minimum_size.x = 12.0
+			var list := PanelBuilders.make_biome_list(Game.state, _on_unlock_biome, _on_travel_biome)
+			list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			scroll.add_child(list)
+			body.add_child(scroll)
+		"settings":
+			body.add_child(_modal_header("RÉGLAGES", "Options", UiKit.COL_GOLD))
+			var settings: Dictionary = Game.state.settings
+			body.add_child(_setting_row("sound", "Effets sonores", "Coups, cristaux, Ruée et récompenses.", "sfx", bool(settings.get("sfx", true)), UiKit.COL_TEAL))
+			body.add_child(_setting_row("music", "Musique", "Ambiance céleste en boucle douce.", "music", bool(settings.get("music", true)), UiKit.COL_VIOLET))
+			body.add_child(_setting_row("vibrate", "Vibrations", "Retour haptique sur les coups importants.", "vibrations", bool(settings.get("vibrations", true)), UiKit.COL_GOLD))
+			body.add_child(_howto_card())
+			var reset_btn := UiKit.make_button("Réinitialiser la partie", "danger", 0.0, 34, UiKit.TOUCH_MIN)
+			reset_btn.set_meta("focus_id", "reset")
+			reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			reset_btn.pressed.connect(_open_modal.bind("reset_confirm"))
+			body.add_child(reset_btn)
+			body.add_child(UiKit.make_label(GameData.GAME_TITLE + " • jeu original • sauvegarde automatique", 26, UiKit.COL_DIM, "semi", HORIZONTAL_ALIGNMENT_CENTER))
+		"prestige_confirm":
+			body.add_child(_modal_header("BOUCLE ÉTERNELLE", "Renaître ?", UiKit.COL_GOLD))
+			var reward: int = Game.logic.prestige_reward(Game.state)
+			var gain_card := UiKit.make_panel(UiKit.card_hi_box(Color(UiKit.COL_GOLD, 0.55), 24, 18))
+			var gv := UiKit.make_col(4)
+			gain_card.add_child(gv)
+			gv.add_child(UiKit.make_label("Récompense", 26, UiKit.COL_MUTED, "bold", HORIZONTAL_ALIGNMENT_CENTER))
+			gv.add_child(UiKit.make_label("Poussière stellaire +%d" % reward, 50, UiKit.COL_GOLD_SOFT, "num", HORIZONTAL_ALIGNMENT_CENTER))
+			body.add_child(gain_card)
+			body.add_child(UiKit.make_label("Tu conserves : cristaux, reliques, exploits, constellations et poussière stellaire.", 31, UiKit.COL_GREEN, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			body.add_child(UiKit.make_label("Tu perds : éclats, améliorations, sanctuaires débloqués et progression de l'ère.", 31, UiKit.COL_CORAL, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var row := UiKit.make_row(16)
+			body.add_child(row)
+			var cancel := UiKit.make_button("Annuler", "secondary", 0.0, 36, UiKit.TOUCH_MIN)
+			cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cancel.pressed.connect(close_modal)
+			row.add_child(cancel)
+			var confirm := UiKit.make_button("Renaître", "primary", 0.0, 36, UiKit.TOUCH_MIN)
+			confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			confirm.pressed.connect(_confirm_prestige)
+			row.add_child(confirm)
+		"reset_confirm":
+			body.add_child(_modal_header("RÉINITIALISATION", "Tout effacer ?", UiKit.COL_CORAL))
+			body.add_child(UiKit.make_label("Toute ta progression sera supprimée : éclats, cristaux, reliques, constellations, exploits et sanctuaires. Cette action est définitive.", 32, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var row := UiKit.make_row(16)
+			body.add_child(row)
+			var cancel := UiKit.make_button("Annuler", "secondary", 0.0, 36, UiKit.TOUCH_MIN)
+			cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cancel.pressed.connect(close_modal)
+			row.add_child(cancel)
+			var confirm := UiKit.make_button("Tout effacer", "danger", 0.0, 36, UiKit.TOUCH_MIN)
+			confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			confirm.pressed.connect(_on_reset_confirm)
+			row.add_child(confirm)
+		"offline":
+			body.add_child(_modal_header("BUTIN HORS-LIGNE", "La Sentinelle a veillé", UiKit.COL_VIOLET))
+			var info := _offline_info
+			var gain := UiKit.make_panel(UiKit.card_hi_box(Color(UiKit.COL_VIOLET, 0.55), 24, 20))
+			var gv := UiKit.make_col(4)
+			gain.add_child(gv)
+			gv.add_child(UiKit.make_label("Éclats récoltés", 26, UiKit.COL_MUTED, "bold", HORIZONTAL_ALIGNMENT_CENTER))
+			var gain_row := UiKit.make_row(12)
+			gain_row.alignment = BoxContainer.ALIGNMENT_CENTER
+			gv.add_child(gain_row)
+			gain_row.add_child(UiKit.make_icon("shard", UiKit.COL_TEAL, 48))
+			gain_row.add_child(UiKit.make_label("+" + GameData.format_number(int(info.get("shards", 0))), 64, UiKit.COL_TEAL.lightened(0.2), "num"))
+			body.add_child(gain)
+			var secs := int(info.get("seconds", 0))
+			body.add_child(UiKit.make_label("Pendant %s, ta Sentinelle a frappé les filons sans relâche." % GameData.format_duration(secs), 32, UiKit.COL_TEXT, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			body.add_child(UiKit.make_label("Cadence : %s éclats/s  •  Limite : 8 h" % GameData.format_decimal(float(info.get("rate", 0.0)), 1), 28, UiKit.COL_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var ok_btn := UiKit.make_button("Récupérer", "primary", 0.0, 38, UiKit.TOUCH_MIN)
+			ok_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			ok_btn.pressed.connect(close_modal)
+			body.add_child(ok_btn)
+		_:
+			body.add_child(_modal_header(GameData.GAME_TITLE.to_upper(), "Information", UiKit.COL_TEAL))
+			var ok_btn := UiKit.make_button("Fermer", "primary", 0.0, 36, UiKit.TOUCH_MIN)
+			ok_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			ok_btn.pressed.connect(close_modal)
+			body.add_child(ok_btn)
+
+	call_deferred("_setup_modal_focus")
+
+
+func _setting_row(icon_name: String, title: String, desc: String, key: String, value: bool, color: Color) -> PanelContainer:
+	var card := UiKit.make_panel(UiKit.card_box(24, 16))
+	var row := UiKit.make_row(16)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	card.add_child(row)
+	var badge := UiKit.make_badge(icon_name, color, 72.0)
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(badge)
+	var info := UiKit.make_col(2)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(info)
+	info.add_child(UiKit.make_label(title, 36, UiKit.COL_TEXT, "bold"))
+	info.add_child(UiKit.make_label(desc, 28, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var btn := UiKit.make_button("Activé" if value else "Désactivé", "primary" if value else "secondary", 190.0, 30, UiKit.TOUCH_MIN)
+	btn.accessibility_name = title
+	btn.set_meta("focus_id", "setting_" + key)
+	btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	btn.pressed.connect(_on_setting.bind(key, not value))
+	row.add_child(btn)
+	return card
+
+
+func _howto_card() -> PanelContainer:
+	var card := UiKit.make_panel(UiKit.card_box(24, 18))
+	var v := UiKit.make_col(8)
+	card.add_child(v)
+	v.add_child(UiKit.make_label("Comment jouer", 34, UiKit.COL_GOLD_SOFT, "bold"))
+	var lines := [
+		"Touche le cristal pour frapper. Enchaîne les coups pour monter le combo.",
+		"Remplis la jauge de Ruée pour gagner ×3 éclats pendant 8 s.",
+		"La Forge renforce ton pic, ta Sentinelle et ta chance.",
+		"Les gardiens apparaissent tous les 10 filons et offrent des reliques.",
+		"La Renaissance transforme ta progression en poussière stellaire permanente.",
+	]
+	for line in lines:
+		v.add_child(UiKit.make_label("• " + line, 30, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	return card
+
+
+func _open_offline_modal(info: Dictionary) -> void:
+	_offline_info = info
+	_open_modal("offline", false)
+	Sfx.play("claim")
+
+
+# ---------------------------------------------------------------------------
+# Toasts
+# ---------------------------------------------------------------------------
+
+func _toast(text: String, tone: String = "info", duration: float = 2.4) -> void:
+	if toast_layer == null:
+		return
+	var colors := {
+		"gold": UiKit.COL_GOLD, "teal": UiKit.COL_TEAL, "violet": UiKit.COL_VIOLET,
+		"coral": UiKit.COL_CORAL, "error": UiKit.COL_CORAL, "info": UiKit.COL_TEAL,
+	}
+	var col: Color = colors.get(tone, UiKit.COL_TEAL)
+	var p := UiKit.make_panel(UiKit.box(Color(0.03, 0.055, 0.12, 0.95), 26, Color(col, 0.55), 2, 26, 14, true, 14))
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var l := UiKit.make_label(text, 32, col.lightened(0.25), "semi", HORIZONTAL_ALIGNMENT_CENTER)
+	l.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	p.add_child(l)
+	toast_layer.add_child(p)
+	while toast_layer.get_child_count() > 3:
+		var old := toast_layer.get_child(0)
+		toast_layer.remove_child(old)
+		old.queue_free()
+	p.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(p, "modulate:a", 1.0, 0.18)
+	tw.tween_interval(duration)
+	tw.tween_property(p, "modulate:a", 0.0, 0.35)
+	tw.tween_callback(p.queue_free)
+
+
+# ---------------------------------------------------------------------------
+# Aides de test
+# ---------------------------------------------------------------------------
+
+func debug_tap() -> void:
+	_tap()
