@@ -21,7 +21,7 @@ static func _scroll_root(eyebrow: String, title: String, subtitle: String, accen
 	scroll.mouse_filter = Control.MOUSE_FILTER_STOP
 	var vs := scroll.get_v_scroll_bar()
 	vs.custom_minimum_size.x = 12.0
-	var margin := UiKit.make_margin(4, 24, 18, 48)
+	var margin := UiKit.make_margin(28, 24, 28, 48)
 	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(margin)
 	var v := UiKit.make_col(22)
@@ -204,7 +204,7 @@ static func _upgrade_preview(state: Dictionary, id: String) -> String:
 			var max_next: int = GameData.COMBO_BASE_MAX + GameData.COMBO_LEVEL_MAX * (lvl + 1)
 			var win_now: float = logic.combo_window(state)
 			var win_next: float = GameData.COMBO_BASE_WINDOW + GameData.COMBO_LEVEL_WINDOW * float(lvl + 1)
-			return "Combo max : %d → %d  •  Fenêtre : %s s → %s s" % [max_now, max_next, GameData.format_decimal(win_now, 2), GameData.format_decimal(win_next, 2)]
+			return "Combo max : %d → %d\nFenêtre : %s s → %s s" % [max_now, max_next, GameData.format_decimal(win_now, 2), GameData.format_decimal(win_next, 2)]
 		"sentinel":
 			if lvl == 0:
 				return "Débloque les frappes automatiques et le butin hors-ligne."
@@ -435,7 +435,7 @@ static func _machine_preview(state: Dictionary, id: String) -> String:
 		"drone":
 			return "%s savoir/s en continu" % GameData.format_decimal(logic.drone_rps(state), 2)
 		"reactor":
-			return "Énergie : %s / %s (efficacité %d %%)" % [GameData.format_decimal(logic.power_capacity(state), 1), GameData.format_decimal(logic.power_demand(state), 1), int(round(logic.power_efficiency(state) * 100.0))]
+			return "Énergie : %s / %s (efficacité %d %%)" % [GameData.format_decimal(logic.power_demand(state), 1), GameData.format_decimal(logic.power_capacity(state), 1), int(round(logic.power_efficiency(state) * 100.0))]
 	return ""
 
 
@@ -671,7 +671,7 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 		shead.add_child(sname)
 		shead.add_child(UiKit.make_pill(("Niv. %d / %d" % [slvl, smax]) if smax > 1 else ("Gravé" if slvl > 0 else "À graver"), scol, 26))
 		sinfo.add_child(UiKit.make_label(String(def.desc), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-		if s_lock != "":
+		if s_lock != "" and scost >= 0:
 			sinfo.add_child(UiKit.make_label(s_lock, 26, C_GOLD_SOFT, "semi"))
 		var saction := UiKit.make_col(6)
 		saction.custom_minimum_size.x = 214.0

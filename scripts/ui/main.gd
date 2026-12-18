@@ -3,6 +3,8 @@ extends Control
 
 const HUD_H := UiKit.HUD_HEIGHT
 const NAV_H := UiKit.NAV_HEIGHT
+## Bande réservée sous la modale pour laisser la place au toast sans le recouvrir.
+const TOAST_STRIP_H := 96.0
 const A11Y_GROUP = preload("res://scripts/ui/a11y_group.gd")
 const TABS := [
 	{"id": "mine", "label": "Mine", "icon": "pickaxe"},
@@ -19,6 +21,7 @@ var hud: Control
 var panels_root: Control
 var nav_bar: PanelContainer
 var modal_layer: Control
+var toast_backdrop: Panel
 var toast_layer: VBoxContainer
 var nav_buttons: Array = []
 
@@ -101,6 +104,24 @@ func _ready() -> void:
 	modal_layer.z_index = 2
 	add_child(modal_layer)
 
+	toast_backdrop = Panel.new()
+	var backdrop_sb := StyleBoxFlat.new()
+	backdrop_sb.bg_color = Color(0.018, 0.035, 0.08, 0.97)
+	backdrop_sb.border_width_top = 2
+	backdrop_sb.border_color = Color(1, 1, 1, 0.10)
+	backdrop_sb.shadow_color = Color(0, 0, 0, 0.35)
+	backdrop_sb.shadow_size = 16
+	backdrop_sb.shadow_offset = Vector2(0, -6)
+	toast_backdrop.add_theme_stylebox_override("panel", backdrop_sb)
+	toast_backdrop.anchor_left = 0.0
+	toast_backdrop.anchor_right = 1.0
+	toast_backdrop.anchor_top = 1.0
+	toast_backdrop.anchor_bottom = 1.0
+	toast_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_backdrop.z_index = 3
+	toast_backdrop.visible = false
+	add_child(toast_backdrop)
+
 	toast_layer = VBoxContainer.new()
 	toast_layer.anchor_left = 0.5
 	toast_layer.anchor_right = 0.5
@@ -115,6 +136,7 @@ func _ready() -> void:
 	toast_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast_layer.z_index = 3
 	add_child(toast_layer)
+	_apply_toast_layout()
 
 	_apply_safe_layout(_compute_safe_insets())
 	resized.connect(_on_root_resized)
@@ -193,9 +215,7 @@ func _apply_safe_layout(insets: Dictionary) -> void:
 		_nav_margin.add_theme_constant_override("margin_left", 16 + int(round(_safe_left)))
 		_nav_margin.add_theme_constant_override("margin_right", 16 + int(round(_safe_right)))
 		_nav_margin.add_theme_constant_override("margin_bottom", int(round(18.0 + _safe_bottom)))
-	if toast_layer != null:
-		toast_layer.offset_top = _hud_height + 10.0
-		toast_layer.offset_bottom = _hud_height + 430.0
+	_apply_toast_layout()
 	if background != null:
 		background.hud_height = _hud_height
 		background.nav_height = _nav_height
@@ -205,6 +225,50 @@ func _apply_safe_layout(insets: Dictionary) -> void:
 		mine_view.nav_height = _nav_height
 	if _modal_open and modal_layer != null and modal_layer.visible:
 		_rebuild_modal()
+
+
+func _apply_toast_layout() -> void:
+	## Les toasts restent sous le HUD sur la Mine. Sur les panneaux et les modales, ils
+	## s'affichent dans un bandeau opaque au-dessus de la barre d'onglets, pour ne jamais
+	## masquer les titres ni laisser du texte de carte visible derrière eux.
+	if toast_layer == null:
+		return
+	if _current_tab != "mine" or _modal_open:
+		toast_layer.anchor_top = 1.0
+		toast_layer.anchor_bottom = 1.0
+		toast_layer.offset_top = -(_nav_height + 12.0 + 380.0)
+		toast_layer.offset_bottom = -(_nav_height + 8.0)
+		toast_layer.alignment = BoxContainer.ALIGNMENT_END
+	else:
+		toast_layer.anchor_top = 0.0
+		toast_layer.anchor_bottom = 0.0
+		toast_layer.offset_top = _hud_height + 10.0
+		toast_layer.offset_bottom = _hud_height + 430.0
+		toast_layer.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_update_toast_backdrop()
+
+
+func _update_toast_backdrop() -> void:
+	if toast_backdrop == null or toast_layer == null:
+		return
+	var bottom_mode: bool = _current_tab != "mine" or _modal_open
+	var count := 0
+	var content_h := 0.0
+	for child in toast_layer.get_children():
+		if child.is_queued_for_deletion():
+			continue
+		count += 1
+		if child is Control:
+			content_h += maxf(58.0, (child as Control).get_combined_minimum_size().y)
+	if count == 0 or not bottom_mode:
+		toast_backdrop.visible = false
+		return
+	var band_h: float = clampf(content_h + 10.0 * float(maxi(0, count - 1)) + 24.0, 78.0, 340.0)
+	toast_backdrop.offset_left = 0.0
+	toast_backdrop.offset_right = 0.0
+	toast_backdrop.offset_top = -(_nav_height + band_h)
+	toast_backdrop.offset_bottom = -_nav_height
+	toast_backdrop.visible = true
 
 
 func _on_root_resized() -> void:
@@ -455,8 +519,9 @@ func show_tab(tab_id: String, show_pending: bool = true) -> void:
 		return
 	_current_tab = tab_id
 	_panel_scroll_pos = 0
-	_rebuild_panel()
+	_rebuild_panel(false)
 	_update_visibility()
+	_apply_toast_layout()
 	_refresh_hud(true)
 	if tab_id == "mine" and show_pending:
 		_show_pending_aurore_banner()
@@ -477,8 +542,8 @@ func _on_tab_pressed(tab_id: String) -> void:
 	show_tab(tab_id)
 
 
-func _rebuild_panel() -> void:
-	if panels_root.get_child_count() > 0:
+func _rebuild_panel(keep_scroll: bool = true) -> void:
+	if keep_scroll and panels_root.get_child_count() > 0:
 		for child in panels_root.get_children():
 			if child is ScrollContainer:
 				_panel_scroll_pos = int((child as ScrollContainer).scroll_vertical)
@@ -773,7 +838,8 @@ func _on_switch_empire_subtab(subtab: String) -> void:
 		return
 	_empire_subtab = subtab
 	Sfx.play("ui")
-	_rebuild_panel()
+	_panel_scroll_pos = 0
+	_rebuild_panel(false)
 
 
 func _on_switch_relics_subtab(subtab: String) -> void:
@@ -781,7 +847,8 @@ func _on_switch_relics_subtab(subtab: String) -> void:
 		return
 	_relics_subtab = subtab
 	Sfx.play("ui")
-	_rebuild_panel()
+	_panel_scroll_pos = 0
+	_rebuild_panel(false)
 
 
 func _on_daily_changed() -> void:
@@ -1054,6 +1121,7 @@ func _open_modal(kind: String, play_sound: bool = true) -> void:
 		_set_background_focus_enabled(false)
 	modal_layer.visible = true
 	modal_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	_apply_toast_layout()
 	_rebuild_modal()
 	if play_sound:
 		Sfx.play("ui")
@@ -1068,6 +1136,7 @@ func close_modal() -> void:
 	modal_layer.visible = false
 	modal_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UiKit.clear_children(modal_layer)
+	_apply_toast_layout()
 	_set_background_focus_enabled(true)
 	if _current_tab != "mine":
 		_rebuild_panel()
@@ -1166,7 +1235,7 @@ func _modal_header(eyebrow: String, title: String, accent: Color) -> HBoxContain
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(v)
 	v.add_child(UiKit.make_label(eyebrow, 26, accent, "bold"))
-	v.add_child(UiKit.make_label(title, 44, UiKit.COL_TEXT, "display"))
+	v.add_child(UiKit.make_label(title, 40, UiKit.COL_TEXT, "display", HORIZONTAL_ALIGNMENT_LEFT, true))
 	var close_btn := _icon_button("close", "Fermer", UiKit.TOUCH_MIN)
 	close_btn.accessibility_description = "Fermer la fenêtre"
 	close_btn.set_meta("focus_id", "close")
@@ -1206,7 +1275,7 @@ func _rebuild_modal() -> void:
 	center.offset_left = _safe_left
 	center.offset_right = -_safe_right
 	center.offset_top = _safe_top
-	center.offset_bottom = -_safe_bottom
+	center.offset_bottom = -(_safe_bottom + TOAST_STRIP_H)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	modal_layer.add_child(center)
 
@@ -1388,16 +1457,25 @@ func _toast(text: String, tone: String = "info", duration: float = 2.4) -> void:
 	l.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	p.add_child(l)
 	toast_layer.add_child(p)
-	while toast_layer.get_child_count() > 3:
+	var max_toasts: int = 1 if _modal_open else 3
+	while toast_layer.get_child_count() > max_toasts:
 		var old := toast_layer.get_child(0)
 		toast_layer.remove_child(old)
 		old.queue_free()
+	_update_toast_backdrop.call_deferred()
 	p.modulate.a = 0.0
-	var tw := create_tween()
+	# Tween lié au toast : s'il est retiré avant la fin (changement d'écran), il s'arrête avec lui.
+	var tw := p.create_tween()
 	tw.tween_property(p, "modulate:a", 1.0, 0.18)
 	tw.tween_interval(duration)
 	tw.tween_property(p, "modulate:a", 0.0, 0.35)
-	tw.tween_callback(p.queue_free)
+	tw.tween_callback(_on_toast_finished.bind(p))
+
+
+func _on_toast_finished(p) -> void:
+	if is_instance_valid(p):
+		p.queue_free()
+	_update_toast_backdrop.call_deferred()
 
 
 # ---------------------------------------------------------------------------

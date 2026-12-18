@@ -100,7 +100,8 @@ Première Renaissance : actif 975 s (16 min 15) ; hybride 14 402 s (4 h, après 
 ## 5. Vérifications effectuées
 
 - `scripts/tests/test_logic.gd` : **381 réussis, 0 échoué** (règles, assainissement, sauvegarde atomique, rotation et restauration du `.bak`, `last_seen` et hors-ligne enrichi, quêtes, Renaissance enrichie, profondeurs, codex, gardiens à phases, empire, techs, sceaux, événements, chroniques, migration v1 → v2, aller-retour JSON).
-- `scripts/tests/test_ui.gd` (scène `scenes/test_ui.tscn`) : **215 vérifications** (6 onglets, sous-onglets Empire et Reliques, techs, codex, sceaux, chroniques, profondeurs, hors-ligne enrichi, modales, accessibilité, audio, toucher simulé).
+- `scripts/tests/test_ui.gd` (scène `scenes/test_ui.tscn`) : **223 vérifications** (6 onglets, sous-onglets Empire et Reliques, techs, codex, sceaux, chroniques, profondeurs, hors-ligne enrichi, modales, accessibilité, audio, toucher simulé, défilement remis en haut au changement d'onglet/sous-onglet, position, bandeau et disparition des toasts).
+- Contrôle visuel mobile portrait : captures 1080×1920 générées par `scenes/capture.tscn` (sélection dans `docs/captures/`), avec zones sûres simulées (encoche 84 px, barre de gestes 48 px).
 - `scripts/tests/sim_balance.gd` : simulation multi-profils (actif, hybride, occasionnel, idle × 1 h, 24 h, 7 jours + cycles de Renaissance).
 - Export Android : la refonte n'a pas été réexportée dans `build/craftminer.apk` ni `build/craftminer-release.aab` ; les commandes d'export du README restent valables. L'APK et l'AAB précédents (Godot 4.8) avaient été contrôlés par `aapt`, `apksigner`, `jarsigner`, `keytool` et `bundletool` (voir README).
 - Aucun test sur un appareil physique ni sur la Play Console n'a été effectué pour cette refonte.

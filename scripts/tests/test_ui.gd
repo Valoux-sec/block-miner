@@ -23,6 +23,18 @@ func _node_has_text(node: Node, needle: String) -> bool:
 	return false
 
 
+func _panel_scroll_node(main) -> ScrollContainer:
+	for child in main.panels_root.get_children():
+		if child is ScrollContainer:
+			return child as ScrollContainer
+	return null
+
+
+func _panel_scroll(main) -> int:
+	var scroll := _panel_scroll_node(main)
+	return int(scroll.scroll_vertical) if scroll != null else -1
+
+
 func _find_label_containing(node: Node, needle: String) -> Label:
 	if node is Label and (node as Label).text.contains(needle):
 		return node as Label
@@ -337,6 +349,51 @@ func _run() -> void:
 	_check(Game.logic.tech_level(Game.state, "frappe") == 1, "technologie étudiée depuis l'Empire")
 	main._on_switch_empire_subtab("machines")
 	await get_tree().process_frame
+
+	# Défilement : conservé pendant les reconstructions, remis en haut au changement d'onglet/sous-onglet.
+	var empire_scroll := _panel_scroll_node(main)
+	_check(empire_scroll != null, "panneau Empire défilable")
+	if empire_scroll != null:
+		empire_scroll.scroll_vertical = 420
+		await get_tree().process_frame
+	main.show_tab("forge")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_panel_scroll(main) == 0, "changement d'onglet : défilement remis en haut")
+	main.show_tab("empire")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var scroll2 := _panel_scroll_node(main)
+	if scroll2 != null:
+		scroll2.scroll_vertical = 500
+		await get_tree().process_frame
+	main._on_switch_empire_subtab("techs")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_panel_scroll(main) == 0 and main._empire_subtab == "techs", "changement de sous-onglet : défilement remis en haut")
+	main._on_switch_empire_subtab("machines")
+	await get_tree().process_frame
+
+	# Toasts : sous le HUD sur la Mine, au-dessus de la barre d'onglets sur les panneaux.
+	main.show_tab("mine")
+	await get_tree().process_frame
+	_check(main.toast_layer.anchor_top == 0.0 and main.toast_layer.anchor_bottom == 0.0, "toasts sous le HUD sur la Mine")
+	main.show_tab("forge")
+	await get_tree().process_frame
+	_check(main.toast_layer.anchor_top == 1.0 and main.toast_layer.offset_bottom <= -main._nav_height, "toasts au-dessus de la barre d'onglets sur les panneaux")
+	for old_toast in main.toast_layer.get_children():
+		main.toast_layer.remove_child(old_toast)
+		old_toast.queue_free()
+	main._update_toast_backdrop()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main.toast_backdrop != null and not main.toast_backdrop.visible, "bandeau de toast masqué sans notification")
+	main._toast("Toast de test", "info", 0.05)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main.toast_backdrop.visible, "bandeau opaque affiché derrière un toast sur un panneau")
+	await get_tree().create_timer(0.9).timeout
+	_check(not main.toast_backdrop.visible, "bandeau masqué après disparition du toast")
 
 	# Codex dans l'onglet Reliques.
 	Game.state.collection["aube_0_0"] = 1

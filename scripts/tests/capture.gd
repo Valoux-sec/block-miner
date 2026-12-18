@@ -1,9 +1,12 @@
 extends Node
 ## Capture des écrans du jeu pour inspection visuelle (à lancer avec une fenêtre, pas en headless).
+## Le rendu passe par un SubViewport 1080×1920 : la taille des captures ne dépend pas de l'écran du poste.
 
 const OUT_DIR := "user://block_miner_captures"
+const CAPTURE_SIZE := Vector2i(1080, 1920)
 
 var main
+var viewport: SubViewport
 var out_dir := ""
 
 
@@ -14,10 +17,143 @@ func _ready() -> void:
 func _snap(file_name: String) -> void:
 	await get_tree().process_frame
 	await RenderingServer.frame_post_draw
-	var img := get_viewport().get_texture().get_image()
+	var img := viewport.get_texture().get_image()
 	var path := out_dir + "/" + file_name
 	var err := img.save_png(path)
 	print("CAPTURE %s -> %s (%dx%d) err=%d" % [file_name, path, img.get_width(), img.get_height(), err])
+
+
+func _clear_toasts() -> void:
+	if main == null or main.toast_layer == null:
+		return
+	for child in main.toast_layer.get_children():
+		main.toast_layer.remove_child(child)
+		child.queue_free()
+	if main.has_method("_update_toast_backdrop"):
+		main._update_toast_backdrop()
+
+
+func _find_label(node: Node, needle: String, exact: bool = false) -> Label:
+	if node is Label:
+		var l := node as Label
+		if (exact and l.text == needle) or (not exact and l.text.contains(needle)):
+			return l
+	for child in node.get_children():
+		var found := _find_label(child, needle, exact)
+		if found != null:
+			return found
+	return null
+
+
+func _find_scroll(node: Node) -> ScrollContainer:
+	if node is ScrollContainer:
+		return node as ScrollContainer
+	for child in node.get_children():
+		var found := _find_scroll(child)
+		if found != null:
+			return found
+	return null
+
+
+func _scroll_to_text(root: Node, needle: String, offset: float = 18.0, exact: bool = false) -> bool:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var scroll := _find_scroll(root)
+	var label := _find_label(root, needle, exact)
+	if scroll == null or label == null:
+		print("CAPTURE introuvable pour défilement : " + needle)
+		return false
+	var target := int(label.get_global_rect().position.y - scroll.get_global_rect().position.y + float(scroll.scroll_vertical) - offset)
+	scroll.scroll_vertical = maxi(0, target)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	return true
+
+
+func _make_state() -> Dictionary:
+	var st: Dictionary = Game.logic.new_state(Game.now(), Game.today(), Game.yesterday())
+	st.shards = 248500
+	st.crystals = 44
+	st.stardust = 12
+	st.research = 1280
+	st.cores = 24
+	st.current_biome = 0
+	st.current_depth = 1
+	st.biomes_unlocked = [true, true, true, true, true, false]
+	st.depths_unlocked = [
+		[true, true, true],
+		[true, true, false],
+		[true, false, false],
+		[true, false, false],
+		[true, false, false],
+		[false, false, false],
+	]
+	st.upgrades = {"pickaxe": 12, "resonance": 5, "sentinel": 6, "fortune": 4}
+	st.machines = {"drill": 3, "extractor": 2, "conveyor": 2, "refinery": 1, "drone": 2, "reactor": 2}
+	st.empire_scale = 2.3
+	st.techs = {
+		"frappe": 5, "precision": 2, "cadence": 1, "fureur": 1,
+		"triage": 3, "prospection": 1, "veines": 1, "profondeur": 1,
+		"moteurs": 2, "lien": 1, "pompes": 1, "essaim": 1,
+		"reseau": 2, "optimisation": 1, "surcharge": 1, "recyclage": 1,
+	}
+	st.seals = {
+		"voie_destruction": 2, "voie_extraction": 1, "voie_automatisation": 1,
+		"memoire_empire": 2, "cartographie": 1,
+	}
+	st.relics = {"plume": 2, "graine": 1, "boussole": 1, "comete": 0, "oeil": 0, "primordial": 0}
+	st.constellations = {"clarte": 2, "puissance": 1, "heritage": 0, "maree": 1, "etoile": 0, "ruee": 0}
+	st.collection = {}
+	for odef in GameData.ORES:
+		var oid := String(odef.id)
+		var b := int(odef.biome)
+		var d := int(odef.depth)
+		var rare := bool(odef.rare)
+		if b == 0:
+			st.collection[oid] = 1 if rare else 3
+		elif b == 1 and d == 0:
+			st.collection[oid] = 1 if rare else 2
+		elif b == 2 and d == 0 and not rare:
+			st.collection[oid] = 1
+		elif b == 3 and d == 0 and oid == "ambre_0_0":
+			st.collection[oid] = 1
+		elif b == 4 and d == 0 and oid == "nova_0_0":
+			st.collection[oid] = 1
+	st.collection_completed = {"0:0": true, "0:1": true, "0:2": true, "b:0": true, "1:0": true}
+	st.stats.taps = 1234
+	st.stats.blocks_broken = 87
+	st.stats.bosses_defeated = 5
+	st.stats.fevers_triggered = 9
+	st.stats.crits = 64
+	st.stats.total_shards_earned = 1240000
+	st.stats.best_run_shards = 980000
+	st.stats.prestiges = 1
+	st.stats.stardust_earned = 7
+	st.stats.rare_blocks = 3
+	st.stats.machines_bought = 8
+	st.stats.techs_bought = 12
+	st.stats.legendary_bosses = 1
+	st.stats.events_experienced = 5
+	st.stats.relics_found = 4
+	st.stats.ores_discovered = Game.logic.collection_count(st)
+	st.run_shards_earned = 980000
+	st.daily.taps = 150
+	st.daily.blocks = 20
+	st.daily.crits = 25
+	st.daily.fevers = 1
+	st.daily.bosses = 1
+	st.daily.goldens = 1
+	st.daily.rares = 1
+	st.daily.veins = 1
+	st.milestones_claimed = {"m_first_depth": true}
+	st.tutorial_seen = true
+	st.hint_forge_seen = true
+	st.hint_relic_seen = true
+	st.block = Game.logic._make_block(0, "normal", 1, 1)
+	st.auto_timer = -100000.0
+	st.drill_timer = -100000.0
+	st.last_seen = Game.now()
+	return st
 
 
 func _run() -> void:
@@ -29,192 +165,162 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	Game.persist_enabled = false
 	Game.pending_offline = {}
-	var st: Dictionary = Game.logic.new_state(Game.now(), Game.today(), Game.yesterday())
-	st.shards = 248500
-	st.crystals = 42
-	st.stardust = 7
-	st.upgrades = {"pickaxe": 12, "resonance": 5, "sentinel": 6, "fortune": 4}
-	st.relics = {"plume": 2, "graine": 1, "boussole": 1, "comete": 0, "oeil": 0}
-	st.constellations = {"clarte": 2, "puissance": 1, "heritage": 0, "maree": 1, "etoile": 0, "ruee": 0}
-	st.stats.taps = 1234
-	st.stats.blocks_broken = 87
-	st.stats.bosses_defeated = 5
-	st.stats.fevers_triggered = 9
-	st.stats.crits = 64
-	st.stats.total_shards_earned = 1240000
-	st.stats.best_run_shards = 980000
-	st.stats.prestiges = 1
-	st.stats.stardust_earned = 7
-	st.run_shards_earned = 980000
-	st.daily.taps = 150
-	st.daily.blocks = 20
-	st.daily.crits = 25
-	st.daily.fevers = 1
-	st.daily.bosses = 1
-	st.daily.goldens = 1
-	st.biomes_unlocked = [true, true, false, false, false]
-	st.tutorial_seen = true
-	st.hint_forge_seen = true
-	st.hint_relic_seen = true
-	Game.replace_state_for_debug(st)
+	Game.replace_state_for_debug(_make_state())
+
+	viewport = SubViewport.new()
+	viewport.size = CAPTURE_SIZE
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	viewport.transparent_bg = false
+	viewport.gui_disable_input = false
+	add_child(viewport)
 
 	var scene: PackedScene = load("res://scenes/main.tscn")
 	main = scene.instantiate()
-	add_child(main)
+	viewport.add_child(main)
 	await get_tree().process_frame
 	await get_tree().process_frame
 	await get_tree().create_timer(0.4).timeout
+	print("CAPTURE viewport=%s main=%s" % [str(viewport.size), str(main.size)])
+	_clear_toasts()
 
-	# Simulation d'une encoche et d'une barre de gestes pour l'audit visuel.
-	var safe_top := int(OS.get_environment("BM_SAFE_TOP"))
-	var safe_bottom := int(OS.get_environment("BM_SAFE_BOTTOM"))
-	if safe_top > 0 or safe_bottom > 0:
-		main.debug_set_safe_insets(0.0, float(safe_top), 0.0, float(safe_bottom))
-		await get_tree().process_frame
+	# 1. Mine et HUD.
+	main.show_tab("mine")
+	await get_tree().create_timer(0.35).timeout
+	_clear_toasts()
+	await _snap("01_mine_hud.png")
 
-	await _snap("01_mine.png")
-
-	# Frappe pour voir les effets.
-	main.debug_tap()
-	main.debug_tap()
-	await get_tree().create_timer(0.08).timeout
-	await _snap("02_mine_hit.png")
-
+	# 2. Forge.
 	main.show_tab("forge")
-	await get_tree().create_timer(0.15).timeout
-	await _snap("03_forge.png")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("02_forge.png")
+	# Toast sur un panneau : doit rester au-dessus de la barre d'onglets, sans masquer le titre.
+	main._toast("Nouveau minerai : Agate solaire  •  +1 cristal +4 savoir", "teal", 3.0)
+	await get_tree().create_timer(0.25).timeout
+	await _snap("02b_forge_toast.png")
+	_clear_toasts()
 
+	# 3. Empire : installations puis technologies.
+	main.show_tab("empire")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("03_empire_machines.png")
+	await _scroll_to_text(main.panels_root, "Essaim de drones")
+	_clear_toasts()
+	await _snap("04_empire_machines_bas.png")
+
+	main._on_switch_empire_subtab("techs")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("05_empire_techs.png")
+	await _scroll_to_text(main.panels_root, "Réseau maillé")
+	_clear_toasts()
+	await _snap("06_empire_techs_energie.png")
+
+	# 4. Reliques : reliques puis collection.
 	main.show_tab("relics")
-	await get_tree().create_timer(0.15).timeout
-	await _snap("04_relics.png")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("08_relics.png")
+	await _scroll_to_text(main.panels_root, "Éclat Primordial")
+	_clear_toasts()
+	await _snap("09_relics_bas.png")
 
+	main._on_switch_relics_subtab("collection")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("10_collection.png")
+	await _scroll_to_text(main.panels_root, "AMBRE")
+	_clear_toasts()
+	await _snap("11_collection_ambre.png")
+	await _scroll_to_text(main.panels_root, "FAILLE")
+	_clear_toasts()
+	await _snap("12_collection_faille.png")
+
+	# 5. Étoiles : Renaissance, constellations, sceaux.
 	main.show_tab("stars")
-	await get_tree().create_timer(0.15).timeout
-	await _snap("05_stars.png")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("13_stars.png")
+	await _scroll_to_text(main.panels_root, "SCEAUX D'ÉTERNITÉ")
+	_clear_toasts()
+	await _snap("14_stars_sceaux.png")
+	await _scroll_to_text(main.panels_root, "BILAN DE L'ÈRE")
+	_clear_toasts()
+	await _snap("15_stars_sceaux_bas.png")
 
+	# 6. Défis : rituel, quêtes, chroniques, exploits.
 	main.show_tab("quests")
-	await get_tree().create_timer(0.15).timeout
-	await _snap("06_quests.png")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("16_quests.png")
+	await _scroll_to_text(main.panels_root, "CHRONIQUES DE L'EMPIRE")
+	_clear_toasts()
+	await _snap("17_quests_chroniques.png")
+	await _scroll_to_text(main.panels_root, "EXPLOITS", 18.0, true)
+	_clear_toasts()
+	await _snap("18_quests_exploits.png")
 
+	# 7. Modale Sanctuaires & Profondeurs.
 	main.show_tab("mine")
 	await get_tree().process_frame
 	main._open_modal("biomes")
-	await get_tree().create_timer(0.15).timeout
-	await _snap("07_biomes.png")
-	main.close_modal()
-	await get_tree().process_frame
-
-	main._open_modal("settings")
-	await get_tree().create_timer(0.15).timeout
-	await _snap("08_settings.png")
-	main.close_modal()
-	await get_tree().process_frame
-
-	Game.state.run_shards_earned = 15000000
-	main._on_prestige_pressed()
-	await get_tree().create_timer(0.15).timeout
-	await _snap("09_prestige_confirm.png")
-	main.close_modal()
-	await get_tree().process_frame
-
-	main._open_offline_modal({"seconds": 7200, "raw_seconds": 7200, "shards": 18450, "rate": 2.56})
-	await get_tree().create_timer(0.15).timeout
-	await _snap("10_offline.png")
-	main.close_modal()
-	await get_tree().process_frame
-
-	# Gardien.
-	Game.state.block = Game.logic._make_block(0, "boss", 77)
 	await get_tree().create_timer(0.25).timeout
-	await _snap("11_boss.png")
+	_clear_toasts()
+	await _snap("19_biomes_haut.png")
+	await _scroll_to_text(main.modal_layer, "Galeries de quartz")
+	_clear_toasts()
+	await _snap("20_biomes_profondeurs.png")
+	await _scroll_to_text(main.modal_layer, "Faille Primordiale")
+	_clear_toasts()
+	await _snap("21_biomes_faille.png")
+	main.close_modal()
+	await get_tree().process_frame
 
-	# Ruée.
-	Game.state.fever_end = Game.now() + 8.0
-	Game.state.fever_meter = 0.0
-	await get_tree().create_timer(0.7).timeout
-	await _snap("12_fever.png")
-
-	# Indice après le premier filon.
-	var hint_state: Dictionary = Game.logic.new_state(Game.now(), Game.today(), Game.yesterday())
-	hint_state.tutorial_seen = true
-	Game.replace_state_for_debug(hint_state)
+	# 8. Faille débloquée : HUD long et modale.
+	var faille_state := _make_state()
+	faille_state.biomes_unlocked = [true, true, true, true, true, true]
+	faille_state.depths_unlocked[5] = [true, false, false]
+	faille_state.current_biome = 5
+	faille_state.current_depth = 0
+	faille_state.seals["eveil_faille"] = 1
+	faille_state.block = Game.logic._make_block(5, "normal", 1, 0)
+	faille_state.auto_timer = -100000.0
+	faille_state.drill_timer = -100000.0
+	Game.replace_state_for_debug(faille_state)
 	main.show_tab("mine")
-	await get_tree().process_frame
-	Game.state.block.hp = 1.0
-	main.debug_tap()
+	await get_tree().create_timer(0.35).timeout
+	_clear_toasts()
+	await _snap("22_mine_faille.png")
+	main._open_modal("biomes")
 	await get_tree().create_timer(0.25).timeout
-	await _snap("13_hint_forge.png")
-
-	# Indice après la première relique (on efface l'indice Forge encore affiché).
-	for toast_child in main.toast_layer.get_children():
-		main.toast_layer.remove_child(toast_child)
-		toast_child.queue_free()
+	await _scroll_to_text(main.modal_layer, "Faille Primordiale")
+	_clear_toasts()
+	await _snap("23_biomes_faille_debloquee.png")
+	main.close_modal()
 	await get_tree().process_frame
-	var relic_hint_state: Dictionary = Game.logic.new_state(Game.now(), Game.today(), Game.yesterday())
-	relic_hint_state.tutorial_seen = true
-	relic_hint_state.hint_forge_seen = true
-	relic_hint_state.stats.blocks_broken = 1
-	Game.replace_state_for_debug(relic_hint_state)
+
+	# 9. Zones sûres simulées (encoche haute et barre de gestes basse).
+	Game.replace_state_for_debug(_make_state())
+	main.debug_set_safe_insets(0.0, 84.0, 0.0, 48.0)
 	main.show_tab("mine")
-	await get_tree().process_frame
-	Game.state.block = Game.logic._make_block(0, "boss", 99)
-	Game.state.block.hp = 1.0
-	main.debug_tap()
+	await get_tree().create_timer(0.35).timeout
+	_clear_toasts()
+	await _snap("24_safe_mine.png")
+	main.show_tab("empire")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("25_safe_empire.png")
+	main.show_tab("quests")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("26_safe_quests.png")
+	main._open_modal("biomes")
 	await get_tree().create_timer(0.25).timeout
-	await _snap("14_hint_relic.png")
-
-	# Palier maximal : pickaxe stellaire, Sentinelle archonte, décor et poussière dorée.
-	for toast_child in main.toast_layer.get_children():
-		main.toast_layer.remove_child(toast_child)
-		toast_child.queue_free()
-	var high_state: Dictionary = Game.logic.new_state(Game.now(), Game.today(), Game.yesterday())
-	high_state.shards = 482500
-	high_state.crystals = 64
-	high_state.stardust = 12
-	high_state.upgrades = {"pickaxe": 14, "resonance": 14, "sentinel": 14, "fortune": 14}
-	high_state.relics = {"plume": 2, "graine": 2, "boussole": 2, "comete": 2, "oeil": 2}
-	high_state.biomes_unlocked = [true, true, true, true, true]
-	high_state.current_biome = 4
-	high_state.tutorial_seen = true
-	high_state.hint_forge_seen = true
-	high_state.hint_relic_seen = true
-	Game.replace_state_for_debug(high_state)
-	Game.state.auto_timer = -30.0
-	main.show_tab("mine")
-	main.mine_view._banner_t = 0.0
-	await get_tree().create_timer(1.8).timeout
-	await _snap("15_visual_tiers_max.png")
-	main.show_tab("forge")
-	await get_tree().create_timer(0.25).timeout
-	await _snap("16_forge_tiers_max.png")
-
-	# Aperçu optionnel des 5 paliers de la pioche (BM_CAPTURE_PICKAXE=1).
-	if OS.get_environment("BM_CAPTURE_PICKAXE") == "1":
-		var levels := [0, 2, 5, 9, 14]
-		for i in 5:
-			var p_state: Dictionary = Game.logic.new_state(Game.now(), Game.today(), Game.yesterday())
-			p_state.shards = 248500
-			p_state.crystals = 42
-			p_state.stardust = 7
-			p_state.upgrades = {"pickaxe": int(levels[i]), "resonance": 0, "sentinel": 0, "fortune": 0}
-			p_state.tutorial_seen = true
-			p_state.hint_forge_seen = true
-			p_state.hint_relic_seen = true
-			Game.replace_state_for_debug(p_state)
-			Game.state.auto_timer = -30.0
-			main.show_tab("mine")
-			main.mine_view._banner_t = 0.0
-			await get_tree().create_timer(0.45).timeout
-			await _snap("17_pickaxe_tier%d.png" % (i + 1))
-		# Frappe au palier maximal pour contrôler la traînée et l'éclat d'impact.
-		main.debug_tap()
-		await get_tree().create_timer(0.055).timeout
-		await _snap("18_pickaxe_swing.png")
-		# Palier maximal pendant la Ruée (superposition ailes, bannière et effets).
-		Game.state.fever_end = Game.now() + 8.0
-		Game.state.fever_meter = 0.0
-		await get_tree().create_timer(0.6).timeout
-		await _snap("19_pickaxe_tier5_fever.png")
+	_clear_toasts()
+	await _snap("27_safe_biomes.png")
+	main.close_modal()
+	main.debug_set_safe_insets(0.0, 0.0, 0.0, 0.0)
 
 	print("CAPTURES TERMINÉES")
 	get_tree().quit(0)

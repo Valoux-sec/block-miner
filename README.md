@@ -36,7 +36,7 @@ Commandes de test (avec la console Godot) :
 # 381 tests de règles, de sauvegarde atomique, de migration v1 → v2 et de rotation du fichier de secours
 godot --headless --path . --script res://scripts/tests/test_logic.gd
 
-# 215 vérifications de l'interface (6 onglets, Empire, techs, codex, sceaux, chroniques, modales, accessibilité, audio)
+# 223 vérifications de l'interface (6 onglets, Empire, techs, codex, sceaux, chroniques, modales, accessibilité, audio)
 godot --headless --path . res://scenes/test_ui.tscn
 
 # 5 vérifications du démarrage réel (musique coupée, puis réactivée)
@@ -44,7 +44,12 @@ godot --headless --path . res://scenes/test_startup.tscn
 
 # Simulation d'équilibrage multi-profils (actif, hybride, occasionnel, idle × 1 h, 24 h, 7 j + cycles de Renaissance)
 godot --headless --path . --script res://scripts/tests/sim_balance.gd
+
+# Captures visuelles 1080×1920 (avec fenêtre, sans --headless) dans user://block_miner_captures
+godot --path . res://scenes/capture.tscn
 ```
+
+Une sélection de captures de contrôle est rangée dans `docs/captures/`.
 
 ## Exporter sur Android
 
