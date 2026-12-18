@@ -41,60 +41,66 @@ Aucun asset, texte, code, nom ou identifiant de PickCrafter n'est réutilisé da
 
 ## 3. Boucle de jeu retenue
 
-Le remake **Block Miner** reprend les grandes idées du genre (minage au toucher, progression par paliers, automatisation, reliques, Renaissance, défis quotidiens) avec un univers, des noms, des visuels et des règles propres :
+Le remake **Block Miner** reprend les grandes idées du genre (minage au toucher, progression par paliers, automatisation, reliques, Renaissance, défis quotidiens) avec un univers, des noms, des visuels et des règles propres. La refonte en fait un jeu idle/clicker minier complet :
 
-- **Minage** : frapper un cristal, gagner des éclats à chaque coup et à chaque filon brisé.
-- **Combo** : enchaîner les coups dans une fenêtre de temps pour augmenter le multiplicateur.
-- **Ruée d'Aurore** : jauge remplie par les coups et les filons ; une fois pleine, multiplicateur ×3 pendant 8 s.
-- **Gardiens** : tous les 10 filons, un gardien à PV ×8 et butin ×10 ; le premier gardien de chaque sanctuaire offre sa relique.
-- **Forge** : 4 améliorations (dégâts, combo, Sentinelle, chance/butin).
-- **Sentinelle** : frappes automatiques et butin hors-ligne plafonné à 8 h.
-- **Reliques** : 5 reliques, affinage au niveau 5 avec des cristaux ; les doublons donnent des cristaux au lieu d'être perdus.
-- **Renaissance** : accessible à 15 M d'éclats gagnés dans l'ère ; convertit la progression en poussière stellaire, dépensée dans 6 constellations permanentes.
-- **Défis** : rituel du jour à série sur 7 jours, 3 quêtes quotidiennes déterministes, 10 exploits.
+- **6 sanctuaires et 18 profondeurs** : 3 profondeurs par biome (Aube, Jade, Saphir, Ambre, Nova, puis Faille Primordiale débloquée par sceau). Chaque profondeur durcit et enrichit les blocs, augmente les chances de filons rares et de grandes veines, et apporte un événement propre.
+- **Minage** : frapper un cristal, gagner des éclats à chaque coup et à chaque fracture. Types de blocs : normal, doré (×1,5 PV / ×4 butin), minerai rare (×2,2 / ×4,5), grande veine (×4 / ×8), gardien (×8 / ×10), gardien légendaire (×1,6 / ×2,5 après une Renaissance). L'armure des profondeurs ne réduit que les frappes automatiques ; le pic du joueur l'ignore.
+- **Combo et Ruée** : enchaîner les coups dans une fenêtre de temps ; la jauge de Ruée déclenche ×3 éclats pendant 8 s.
+- **Forge** : 4 améliorations (Pic d'Aurore, Résonance, Sentinelle, Veine dorée).
+- **Empire minier** : 6 installations (Foreuse sismique, Extracteur à pompe, Convoyeur orbital, Raffinerie de noyaux, Essaim de drones, Centrale énergétique). L'énergie produite par les centrales alimente les machines (efficacité de 35 à 100 %) ; chaque installation a un rôle propre (frappes, éclats, bonus de fracture/extracteur, Noyaux, Savoir).
+- **Technologies** : 20 technologies sur 4 branches (Destruction, Extraction, Automatisation, Énergie), avec prérequis, coûts en Savoir et en Noyaux, et verrous de Renaissance. Elles persistent après la Renaissance.
+- **Sentinelle et automatisation** : frappes automatiques, production d'éclats, de Savoir et de Noyaux. Les dégâts automatiques suivent l'échelle de résistance de la zone pour rester utiles en profondeur. Le hors-ligne est plafonné à 12 h (+1 h par niveau d'Autonomie complète), actif dès qu'une machine ou la Sentinelle produit, et crédite éclats, Savoir et Noyaux.
+- **Reliques** : 6 reliques (dont l'Éclat Primordial de la Faille), affinage au niveau 5 avec des cristaux ; les doublons donnent des cristaux.
+- **Codex** : 54 minerais (2 courants et 1 rare par profondeur, 3 par profondeur), découvertes durables, complétion par profondeur et par biome avec récompenses.
+- **Renaissance** : seuil de 60 M d'éclats de l'ère, multiplié par 1,5 à chaque Renaissance ; convertit l'ère en poussière stellaire. 6 constellations permanentes et 6 sceaux éternels (Cartes éternelles garde les profondeurs, Éveil de la Faille ouvre le biome ultime). Machines, technologies, Savoir, Noyaux, codex et sceaux sont conservés.
+- **Gardiens à phases** : 2 ou 3 phases avec capacités propres (Voile d'aurore, Sève régénérante, Marée changeante, Armure de forge, Cœur stellaire, Écho primitif) ; gardiens légendaires après une Renaissance.
+- **Événements miniers** : 9 événements temporaires non bloquants (filons riches, surcharge des machines, faille instable et événements par biome).
+- **Défis et chroniques** : rituel du jour à série douce (une absence ne fait pas tout perdre), 3 quêtes quotidiennes déterministes, 20 exploits, 11 chroniques de l'empire et statistiques de progression.
 
 ### Équilibrage simulé
 
-D'après `scripts/tests/sim_balance.gd` (simulation de 70 min, 3 frappes/s, achats automatiques, première Renaissance déclenchée dès qu'elle est possible, constellations achetées avec la poussière obtenue) :
+`scripts/tests/sim_balance.gd` simule désormais 4 profils (actif 3 frappes/s, hybride, occasionnel, idle) sur 1 h, 24 h et 7 jours, plus des cycles jusqu'à 3 Renaissances. Les achats (améliorations, machines, technologies, sceaux, constellations, profondeurs, biomes) suivent des règles par profil ; les absences passent par `apply_offline` (vrai calcul hors-ligne).
 
-| Étape | Temps simulé |
-|---|---|
-| Déblocage Canopée de Jade (5 000 éclats) | 1 min 16 |
-| Déblocage Abîme Saphir (120 000 éclats) | 4 min 44 |
-| Déblocage Forge d'Ambre (1 500 000 éclats) | 21 min 10 |
-| Première Renaissance (15 000 000 éclats) | 22 min 55 |
-| Déblocage Cœur de Nova (40 000 000 éclats) | 62 min 04 au total, soit 39 min 09 après la première Renaissance |
+Dernier passage (graines fixées, 16 exécutions, ~2 min 25 s ; les profils 24 h/7 j font des sessions puis laissent tourner le hors-ligne) :
+
+| Profil | 1 h : Renaiss. / biome max / techs / codex | 24 h : Renaiss. / biome max / techs / codex | 7 j : Renaiss. / biome max / techs / codex | Faille (surface) débloquée | 3 Renaissances (cycles) |
+|---|---|---|---|---|---|
+| Actif (3 frappes/s) | 8 / Nova / 42 / 30 sur 54 | 22 / Faille / 88 / 37 sur 54 | 37 / Faille / 94 / 39 sur 54 | 12 h 05 | 6 h (sessions de 30 min toutes les 6 h) |
+| Hybride (5 min puis repos) | 0 / Saphir / 4 / 18 sur 54 | 5 / Nova / 36 / 31 sur 54 | 33 / Faille / 94 / 38 sur 54 | 36 h 03 | 16 h |
+| Occasionnel (4 min, 2×/jour) | 0 / Saphir / 3 / 15 sur 54 | 1 / Nova / 17 / 28 sur 54 | 20 / Faille / 94 / 40 sur 54 | 3 j 11 h 35 | 47,7 h |
+| Idle (2 min puis 2 vérifications/jour) | 0 / Jade / 1 / 8 sur 54 | 1 / Nova / 7 / 19 sur 54 | 8 / Faille / 94 / 34 sur 54 | 6 j 09 h 30 | 70,9 h |
+
+Première Renaissance : actif 1 179 s (19 min 39) ; hybride 28 800 s (8 h, après deux sessions) ; occasionnel 85 920 s (23 h 52) ; idle 85 092 s (23 h 38). Les profondeurs de la Faille (50 Md puis 1 T d'éclats) demandent plusieurs jours : en 7 jours, l'actif, l'hybride et l'occasionnel ouvrent les deux profondeurs, l'idle atteint la surface. Le coût des machines suit la frontière atteinte, les dégâts automatiques suivent la résistance de la zone et le seuil de Renaissance croît de ×1,5 par cycle, ce qui évite les boucles de Renaissance instantanées et garde un avantage réel au jeu actif sans bloquer le jeu idle.
 
 ## 4. Différences et choix de conception
 
 | Sujet | PickCrafter (observé) | Block Miner |
 |---|---|---|
-| Moteur | Unity IL2CPP | Godot 4.7.2 (GDScript, rendu GL Compatibility) |
-| Identité | PickCrafter, `com.fiveamp.pickcrafterapp` | Block Miner, `com.auraforge.blockminer` |
-| Contenus | Assets et textes PickCrafter | 100 % originaux, visuels vectoriels et procéduraux |
+| Moteur | Unity IL2CPP | Godot 4.8 (GDScript, rendu GL Compatibility) |
+| Identité | PickCrafter, `com.fiveamp.pickcrafterapp` | Block Miner, `craftminer.apk` |
+| Contenus | Assets et textes PickCrafter | 100 % originaux : 6 biomes, 18 profondeurs, 54 minerais, 6 machines, 20 technologies, 6 sceaux, 9 événements, visuels vectoriels et procéduraux |
 | Monétisation | Modules IAP, publicités, PlayFab détectés | Aucune publicité, aucun achat, aucun réseau ; permission Internet désactivée |
-| Sauvegarde | Non auditée en détail | JSON atomique (`.tmp` → renommage) + `.bak`, sauvegarde à la pause et toutes les 5 s |
-| Hors-ligne | Non audité en détail | Calcul explicite, plafond 8 h, aperçu au retour, aucun gain silencieux |
-| Reliques en double | Non audité en détail | Converties en cristaux, jamais perdues |
-| Renaissance | Non auditée en détail | Seuil et récompense affichés avant confirmation, conservation détaillée |
-| Quêtes quotidiennes | Non auditées en détail | Tirage déterministe par date, 3 quêtes, récompenses visibles |
-| Interface | Non auditée en détail | Français, portrait 1080 × 1920, navigation à 5 onglets, focus clavier, bouton retour Android |
+| Sauvegarde | Non auditée en détail | JSON atomique (`.tmp` → renommage) + `.bak`, sauvegarde à la pause et toutes les 5 s, format v2 migré depuis v1 au chargement |
+| Hors-ligne | Non audité en détail | Calcul explicite par `apply_offline`, plafond 12 h (+1 h/niveau d'Autonomie complète), actif avec Sentinelle ou machine de production, crédite éclats, Savoir et Noyaux, aperçu au retour |
+| Reliques en double | Non audité en détail | Converties en cristaux, jamais perdues (6 reliques) |
+| Renaissance | Non auditée en détail | Seuil croissant (×1,5 par Renaissance), récompense affichée avant confirmation, conservation détaillée de l'empire, des techs, du codex et des sceaux |
+| Quêtes quotidiennes | Non auditées en détail | Tirage déterministe par date, 3 quêtes, récompenses visibles, rituel à série adoucie, chroniques permanentes |
+| Interface | Non auditée en détail | Français, portrait 1080 × 1920, navigation à 6 onglets (Mine, Forge, Empire, Reliques, Étoiles, Défis), sous-onglets, focus clavier, bouton retour Android |
 
 ### Points de robustesse intégrés
 
 - **Sauvegarde atomique** : écriture dans un fichier temporaire puis renommage ; l'ancienne sauvegarde est conservée en `.bak` et restaurée si le fichier principal est illisible. Le `.bak` n'est remplacé que si l'ancienne sauvegarde principale est un JSON valide, pour ne jamais écraser un secours sain avec un fichier corrompu.
-- **Horodatage réparé** : un `last_seen` absent ou invalide est fixé à l'heure courante avant le calcul hors-ligne, ce qui évite d'offrir 8 h de butin par erreur.
-- **Assainissement de l'état** : `sanitize_state()` répare les champs manquants ou invalides au chargement.
+- **Migration v1 → v2** : `sanitize_state()` complète les anciennes sauvegardes (profondeurs, empire, techs, sceaux, codex, événements) avec des valeurs par défaut sans toucher aux acquis ; les champs invalides sont réparés.
+- **Horodatage réparé** : un `last_seen` absent ou invalide est fixé à l'heure courante avant le calcul hors-ligne, ce qui évite d'offrir 12 h de butin par erreur.
 - **Horloge** : les dates de quêtes et de rituel sont recalculées avec le fuseau local ; un changement de jour est détecté pendant la session.
-- **Hors-ligne** : les gains ne sont appliqués que si la Sentinelle est débloquée, avec un minimum d'une minute et un plafond de 8 h.
+- **Hors-ligne** : minimum une minute, plafond 12 h (+1 h/niveau d'Autonomie complète), calcul sans boucle par seconde, appliqué seulement si l'automatisation est active ; retour enrichi (éclats, Savoir, Noyaux, taux, plafond).
 - **Entrées** : le toucher est traité sans émulation souris ; les clics sur les boutons ne déclenchent pas de frappe ; Espace/Entrée frappent au clavier ; Échap et le bouton retour Android ferment les modales puis reviennent à la Mine.
-- **Performance** : le HUD n'est mis à jour que lorsque les valeurs changent ; les panneaux ne sont reconstruits qu'après une action.
+- **Performance** : le HUD n'est mis à jour que lorsque les valeurs changent ; les panneaux ne sont reconstruits qu'après une action ; la simulation automatique regroupe les frappes par pas de temps borné (jamais de boucle par image pour le hors-ligne).
 
 ## 5. Vérifications effectuées
 
-- `scripts/tests/test_logic.gd` : **231 réussis, 0 échoué** (règles, assainissement, sauvegarde atomique, rotation et restauration du `.bak`, `last_seen` et hors-ligne, quêtes, Renaissance).
-- `scripts/tests/test_ui.gd` (scène `scenes/test_ui.tscn`) : **35 réussis, 0 échoué** (chargement de la scène, note de restauration, 5 onglets, achats, reliques, constellations, quêtes, rituel, exploits, modales, Renaissance, réinitialisation, toucher simulé).
-- `scripts/tests/sim_balance.gd` : simulation d'équilibrage de 70 min avec première Renaissance et déblocage de Nova, conforme au tableau ci-dessus.
-- Captures réelles des écrans (Mine, Forge, Reliques, Étoiles, Défis, modales, gardien, Ruée) inspectées visuellement.
-- Export Android : `build/block-miner.apk` (29,3 Mo), `aapt dump badging` conforme (`com.auraforge.blockminer`, version 1.0.0, minSdk 24, targetSdk 36, arm64-v8a), signature debug vérifiée par `apksigner` (v2/v3).
-- L'APK n'a pas été testé sur un appareil physique.
+- `scripts/tests/test_logic.gd` : **377 réussis, 0 échoué** (règles, assainissement, sauvegarde atomique, rotation et restauration du `.bak`, `last_seen` et hors-ligne enrichi, quêtes, Renaissance enrichie, profondeurs, codex, gardiens à phases, empire, techs, sceaux, événements, chroniques, migration v1 → v2, aller-retour JSON).
+- `scripts/tests/test_ui.gd` (scène `scenes/test_ui.tscn`) : **215 vérifications** (6 onglets, sous-onglets Empire et Reliques, techs, codex, sceaux, chroniques, profondeurs, hors-ligne enrichi, modales, accessibilité, audio, toucher simulé).
+- `scripts/tests/sim_balance.gd` : simulation multi-profils (actif, hybride, occasionnel, idle × 1 h, 24 h, 7 jours + cycles de Renaissance).
+- Export Android : la refonte n'a pas été réexportée dans `build/craftminer.apk` ni `build/craftminer-release.aab` ; les commandes d'export du README restent valables. L'APK et l'AAB précédents (Godot 4.8) avaient été contrôlés par `aapt`, `apksigner`, `jarsigner`, `keytool` et `bundletool` (voir README).
+- Aucun test sur un appareil physique ni sur la Play Console n'a été effectué pour cette refonte.
