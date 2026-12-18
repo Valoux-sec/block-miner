@@ -33,6 +33,16 @@ func _fresh(now: float = 1000.0) -> Dictionary:
 	return logic.new_state(now, TODAY, YESTERDAY)
 
 
+func _max_constellations(s: Dictionary) -> void:
+	for def in GameData.CONSTELLATIONS:
+		s.constellations[String(def.id)] = int(def.max_level)
+
+
+func _max_seals(s: Dictionary) -> void:
+	for def in GameData.SEALS:
+		s.seals[String(def.id)] = int(def.max_level)
+
+
 func _initialize() -> void:
 	logic = LogicScript.new()
 	rng = RandomNumberGenerator.new()
@@ -65,6 +75,7 @@ func _initialize() -> void:
 	_test_offline_empire()
 	_test_migration_v2()
 	_test_eternity_endgame()
+	_test_stardust_well()
 	_test_balance_progression()
 
 	print("\nRÉSULTAT LOGIQUE: %d réussis, %d échoués" % [_passed, _failed])
@@ -1066,7 +1077,7 @@ func _test_migration_v2() -> void:
 	_check(logic.upgrade_level(s, "pickaxe") == 4 and logic.upgrade_level(s, "sentinel") == 2 and logic.relic_level(s, "plume") == 2, "anciens acquis conservés")
 	_check(s.biomes_unlocked.size() == 6 and bool(s.biomes_unlocked[1]) and not bool(s.biomes_unlocked[5]), "biomes complétés à 6 sans perdre Jade")
 	_check(int(s.research) == 0 and int(s.cores) == 0 and logic.machines_total(s) == 0 and logic.techs_total(s) == 0 and logic.seals_owned_total(s) == 0, "nouveaux champs initialisés par défaut")
-	_check(logic.eternal_level(s) == 0 and logic.challenge_tier(s) == 0, "Éternité initialisée à zéro sur une sauvegarde v1")
+	_check(logic.eternal_level(s) == 0 and logic.challenge_tier(s) == 0 and logic.stardust_well_level(s) == 0, "Éternité et puits initialisés à zéro sur une sauvegarde v1")
 	_check(s.depths_unlocked.size() == 6 and s.depths_unlocked[0].size() == 3 and int(s.current_depth) == 0, "profondeurs initialisées")
 	_check(int(s.block.biome) == 1 and int(s.block.depth) == 0 and s.block.kind == "normal" and _near(float(s.block.hp), 40.0), "bloc en cours conservé")
 	_check(s.collection is Dictionary and s.collection.is_empty() and s.milestones_claimed is Dictionary, "codex et chroniques prêts")
@@ -1074,6 +1085,7 @@ func _test_migration_v2() -> void:
 	cur.stats.prestiges = 2
 	cur.eternal_level = 2
 	cur.challenge_tier = 3
+	cur.stardust_well_level = 4
 	cur.machines["drill"] = 3
 	cur.techs["frappe"] = 2
 	cur.techs["singularite"] = 1
@@ -1095,6 +1107,7 @@ func _test_migration_v2() -> void:
 	_check(int(s2.machines.drill) == 3 and int(s2.techs.frappe) == 2 and int(s2.techs.singularite) == 1 and int(s2.seals.eveil_faille) == 1, "nouveaux acquis relus après JSON")
 	_check(int(s2.cores) == 7 and int(s2.research) == 55 and int(s2.collection["aube_0_0"]) == 2 and bool(s2.collection_completed.get("0:0", false)), "codex et monnaies relus après JSON")
 	_check(logic.eternal_level(s2) == 2 and logic.challenge_tier(s2) == 3, "Forge et défis relus après JSON")
+	_check(logic.stardust_well_level(s2) == 4, "puits stellaire relu après JSON")
 	_check(bool(s2.biomes_unlocked[5]) and bool(s2.depths_unlocked[5][1]) and int(s2.current_biome) == 5 and int(s2.current_depth) == 1, "Faille et profondeur conservées")
 	_check(s2.block.kind == "boss" and bool(s2.block.legendary) and int(s2.block.depth) == 1 and int(s2.block.phases) == 3, "gardien légendaire conservé")
 	_check(String(s2.active_event.id) == "filon_riche" and bool(s2.milestones_claimed.get("m_rare", false)), "événement et chroniques relus")
@@ -1179,6 +1192,69 @@ func _test_eternity_endgame() -> void:
 	c.challenge_tier = DataScript.CHALLENGE_MAX_TIER
 	var c_max: Dictionary = logic.challenge_info(c)
 	_check(bool(c_max.maxed) and not bool(c_max.claimable) and not bool(logic.claim_challenge(c).get("ok", false)), "paliers de rendement bornés au maximum")
+
+
+func _test_stardust_well() -> void:
+	print("• Puits de poussière stellaire")
+	var s := _fresh(0.0)
+	_check(logic.stardust_well_level(s) == 0 and _near(logic.stardust_well_multiplier(s), 1.0), "puits stellaire initialisé à zéro")
+	s.stardust = 1000
+	_check(not logic.stardust_well_unlocked(s) and not logic.can_buy_stardust_well(s) and not logic.buy_stardust_well(s), "puits verrouillé sans constellations ni sceaux terminés")
+	var seal_only := _fresh(0.0)
+	_max_seals(seal_only)
+	seal_only.stardust = 1000
+	_check(logic.seals_all_maxed(seal_only) and not logic.constellations_all_maxed(seal_only) and not logic.stardust_well_unlocked(seal_only) and not logic.can_buy_stardust_well(seal_only), "puits verrouillé tant que les constellations ne sont pas terminées")
+	_max_constellations(s)
+	_check(logic.constellations_all_maxed(s) and not logic.seals_all_maxed(s) and not logic.stardust_well_unlocked(s) and not logic.can_buy_stardust_well(s), "puits verrouillé tant que les sceaux ne sont pas terminés")
+	_max_seals(s)
+	_check(logic.seals_all_maxed(s) and logic.stardust_well_unlocked(s), "puits ouvert quand constellations et sceaux sont complets")
+	var info: Dictionary = logic.stardust_well_cost_info(s)
+	_check(int(info.cost) == 8 and int(info.next_level) == 1 and not bool(info.maxed), "coût initial du puits stellaire")
+	s.stardust = 7
+	_check(not logic.can_buy_stardust_well(s) and not logic.buy_stardust_well(s) and int(s.stardust) == 7, "puits refusé si la poussière manque")
+	s.stardust = 8
+	_check(logic.can_buy_stardust_well(s) and logic.buy_stardust_well(s), "premier niveau du puits stellaire")
+	_check(logic.stardust_well_level(s) == 1 and int(s.stardust) == 0 and _near(logic.stardust_well_multiplier(s), 1.10), "poussière débitée et bonus +10 %")
+	_check(int(logic.stardust_well_cost_info(s).cost) == 11, "coût croissant du puits stellaire")
+	# Bonus permanent : la poussière gagnée à la Renaissance augmente dès le niveau 1.
+	var raw_base := 3.0 * pow(4.0, 0.55)
+	var expected_base := int(floor(raw_base))
+	var base := _fresh(0.0)
+	var boosted := _fresh(0.0)
+	var one := _fresh(0.0)
+	for st in [base, boosted, one]:
+		st.stats.prestiges = 1
+		st.run_shards_earned = logic.prestige_threshold(st) * 4
+		_max_constellations(st)
+		_max_seals(st)
+	boosted.stardust_well_level = 3
+	one.stardust_well_level = 1
+	var r_base: int = logic.prestige_reward(base)
+	var r_boosted: int = logic.prestige_reward(boosted)
+	var r_one: int = logic.prestige_reward(one)
+	_check(r_base == expected_base and r_boosted == int(floor(raw_base * (1.0 + DataScript.STARDUST_WELL_BONUS_PER_LEVEL * 3.0))) and r_boosted > r_base, "bonus de Renaissance : poussière stellaire +10 % par niveau")
+	_check(r_one == int(floor(raw_base * (1.0 + DataScript.STARDUST_WELL_BONUS_PER_LEVEL))) and r_one > r_base, "premier niveau du puits : gain visible de poussière")
+	var locked_boost := _fresh(0.0)
+	locked_boost.stats.prestiges = 1
+	locked_boost.run_shards_earned = logic.prestige_threshold(locked_boost) * 4
+	locked_boost.stardust_well_level = 5
+	_check(_near(logic.stardust_well_multiplier(locked_boost), 1.0) and logic.prestige_reward(locked_boost) == expected_base, "bonus du puits ignoré tant qu'il est verrouillé")
+	var gained: int = logic.prestige(boosted)
+	_check(gained == r_boosted and logic.stardust_well_level(boosted) == 3 and int(boosted.stardust) == gained and logic.stardust_well_unlocked(boosted), "puits conservé et récompense boostée à la Renaissance")
+	var top := _fresh(0.0)
+	top.stardust_well_level = 9999
+	_check(logic.stardust_well_level(top) == DataScript.STARDUST_WELL_MAX_LEVEL and bool(logic.stardust_well_cost_info(top).maxed), "niveau du puits borné")
+	top.stardust = 999999999
+	_max_constellations(top)
+	_max_seals(top)
+	_check(not logic.can_buy_stardust_well(top) and not logic.buy_stardust_well(top), "puits bloqué au niveau maximum")
+	var late := _fresh(0.0)
+	late.stardust_well_level = DataScript.STARDUST_WELL_MAX_LEVEL - 1
+	var late_cost: int = int(logic.stardust_well_cost_info(late).cost)
+	_check(late_cost > 8 and late_cost <= int(GameData.MAX_ECONOMY_VALUE), "coût du puits croissant et plafonné")
+	var old: Dictionary = logic.sanitize_state({"version": 1, "stardust_well_level": -4})
+	var dirty_hi: Dictionary = logic.sanitize_state({"version": 1, "stardust_well_level": 99999})
+	_check(logic.stardust_well_level(old) == 0 and logic.stardust_well_level(dirty_hi) == DataScript.STARDUST_WELL_MAX_LEVEL, "puits stellaire borné au chargement")
 
 
 func _test_balance_progression() -> void:

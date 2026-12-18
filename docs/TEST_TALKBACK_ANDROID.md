@@ -157,8 +157,8 @@ Joindre : `talkback_logcat.txt` et les captures `talkshot-*.png` des écrans en 
 ## 9. Ce qui a déjà été vérifié sur le poste (sans téléphone)
 
 - Tests exécutés avec **Godot 4.8** (`4.8.stable.official.6b1d9928d`) :
-  - `scripts/tests/test_logic.gd` : **411 réussis, 0 échoué** (règles, profondeurs, empire, techs, sceaux, Éternité et défis de rendement, codex, événements, chroniques, migration v1 → v2, sauvegarde) ;
-  - `scripts/tests/test_ui.tscn` : **231 réussis, 0 échoué**, dont les vérifications TalkBack ajoutées
+  - `scripts/tests/test_logic.gd` : **430 réussis, 0 échoué** (règles, profondeurs, empire, techs, sceaux, Éternité et défis de rendement, puits de poussière stellaire, codex, événements, chroniques, migration v1 → v2, sauvegarde) ;
+  - `scripts/tests/test_ui.tscn` : **238 réussis, 0 échoué**, dont les vérifications TalkBack ajoutées
     (ordre de l'arbre HUD → panneaux → onglets → modales → toasts, `z_index` d'origine, `a11y_hidden` de l'arrière-plan
     pendant/après une modale, noms des interrupteurs, noms accessibles des boutons visibles de chaque onglet), les
     4 vérifications du fond hors onglet Mine (calques animés masqués, voile de bas conservé, temps du shader figé,

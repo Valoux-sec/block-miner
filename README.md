@@ -14,7 +14,7 @@ Jeu de minage clicker / idle original, développé avec **Godot 4.8** et exporta
 - **Éternité** : la **Forge primordiale** (sous-onglet Éternité de l'Empire, débloquée par le sceau de l'Éveil de la Faille) est un puits permanent de Noyaux et de Savoir ; chaque niveau coûte plus cher et renforce de 8 % les éclats, le Savoir et les Noyaux produits. Conservée à la Renaissance.
 - **Sentinelle et automatisation** : frappes automatiques, production d'éclats, de Savoir et de Noyaux, gains hors-ligne (plafond 12 h, +1 h par niveau d'Autonomie complète) calculés sur les blocs brisés et l'empire.
 - **Reliques** : 6 reliques de gardiens (dont l'Éclat Primordial de la Faille), affinables jusqu'au niveau 5 avec des cristaux.
-- **Renaissance** : convertit les éclats de l'ère en poussière stellaire (seuil croissant de ×1,5 par Renaissance), dépensée dans 6 constellations et 6 sceaux ; Cartes éternelles conserve les profondeurs, Éveil de la Faille ouvre le biome ultime.
+- **Renaissance** : convertit les éclats de l'ère en poussière stellaire (seuil croissant de ×1,5 par Renaissance), dépensée dans 6 constellations et 6 sceaux ; Cartes éternelles conserve les profondeurs, Éveil de la Faille ouvre le biome ultime. Une fois les constellations et les sceaux terminés, un **puits de poussière stellaire** répétable absorbe l'excès : coût croissant, +10 % de poussière gagnée à la Renaissance par niveau (200 niveaux maximum).
 - **Gardiens et événements** : gardiens à 2 ou 3 phases avec capacités propres (Voile, Sève régénérante, Marée, Forge, Cœur stellaire, Écho primitif), 9 événements miniers temporaires non bloquants (filons riches, surcharges, failles instables…).
 - **Défis et chroniques** : rituel du jour à série douce (7 jours), 3 quêtes quotidiennes, **défis de rendement répétables, toujours plus exigeants** (Moisson de l'ère puis Cadence hors-ligne, débloqués par l'Éveil de la Faille, récompensés en Noyaux et Savoir), 20 exploits, 11 chroniques de l'empire et statistiques de progression.
 - **Sauvegarde v2** : JSON atomique avec fichier de secours, migration implicite des sauvegardes v1 sans perte d'acquis, sauvegarde automatique et à la mise en pause.
@@ -34,10 +34,10 @@ Ou ouvrez `project.godot` dans l'éditeur Godot et lancez la scène `res://scene
 Commandes de test (avec la console Godot) :
 
 ```bash
-# 411 tests de règles, de sauvegarde atomique, de migration v1 → v2, d'Éternité et de rotation du fichier de secours
+# 430 tests de règles, de sauvegarde atomique, de migration v1 → v2, d'Éternité, de puits stellaire et de rotation du fichier de secours
 godot --headless --path . --script res://scripts/tests/test_logic.gd
 
-# 231 vérifications de l'interface (6 onglets, Empire, techs, Éternité, défis de rendement, codex, sceaux, chroniques, modales, accessibilité, audio)
+# 238 vérifications de l'interface (6 onglets, Empire, techs, Éternité, défis de rendement, codex, sceaux, puits stellaire, chroniques, modales, accessibilité, audio)
 godot --headless --path . res://scenes/test_ui.tscn
 
 # 5 vérifications du démarrage réel (musique coupée, puis réactivée)

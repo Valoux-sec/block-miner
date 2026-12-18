@@ -493,11 +493,11 @@ func _build_nav() -> void:
 		nav_buttons.append(nb)
 
 
-func _update_nav_states(has_claim: bool, can_prestige: bool, can_forge: bool, can_relic: bool, can_empire: bool = false) -> void:
+func _update_nav_states(has_claim: bool, can_stars: bool, can_forge: bool, can_relic: bool, can_empire: bool = false) -> void:
 	for i in nav_buttons.size():
 		var nb: NavButton = nav_buttons[i]
 		var id := String(TABS[i].id)
-		var badge := (id == "quests" and has_claim) or (id == "stars" and can_prestige) \
+		var badge := (id == "quests" and has_claim) or (id == "stars" and can_stars) \
 			or (id == "forge" and can_forge) or (id == "relics" and can_relic) or (id == "empire" and can_empire)
 		nb.set_state(id == _current_tab, badge)
 
@@ -572,7 +572,7 @@ func _rebuild_panel(keep_scroll: bool = true) -> void:
 		"relics":
 			panel = PanelBuilders.build_relics(Game.state, _on_refine_relic, _on_switch_relics_subtab, _relics_subtab)
 		"stars":
-			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed, _on_buy_seal)
+			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed, _on_buy_seal, _on_buy_stardust_well)
 		"quests":
 			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone, _on_claim_challenge)
 	if panel != null:
@@ -788,7 +788,7 @@ func _refresh_hud(force: bool = false) -> void:
 	if _ritual_badge != null:
 		_ritual_badge.visible = claimable
 	var has_claim: bool = Game.logic.has_any_claim(st, Game.today(), Game.yesterday())
-	var can_p: bool = Game.logic.can_prestige(st)
+	var can_stars: bool = Game.logic.can_prestige(st) or Game.logic.can_buy_stardust_well(st)
 	var can_forge: bool = Game.logic.can_buy_any_upgrade(st)
 	var can_relic: bool = Game.logic.can_refine_any_relic(st)
 	var can_unlock: bool = Game.logic.can_unlock_any_biome(st)
@@ -800,15 +800,15 @@ func _refresh_hud(force: bool = false) -> void:
 		_biome_btn.accessibility_description = "Nouveau sanctuaire abordable" if can_unlock else ""
 	if _ritual_btn != null:
 		_ritual_btn.accessibility_description = "Récompense prête" if claimable else "Revenez demain"
-	if force or _hud_cache.get("claim", null) != has_claim or _hud_cache.get("can_p", null) != can_p \
+	if force or _hud_cache.get("claim", null) != has_claim or _hud_cache.get("can_stars", null) != can_stars \
 			or _hud_cache.get("can_forge", null) != can_forge or _hud_cache.get("can_relic", null) != can_relic \
 			or _hud_cache.get("can_empire", null) != can_empire:
 		_hud_cache["claim"] = has_claim
-		_hud_cache["can_p"] = can_p
+		_hud_cache["can_stars"] = can_stars
 		_hud_cache["can_forge"] = can_forge
 		_hud_cache["can_relic"] = can_relic
 		_hud_cache["can_empire"] = can_empire
-		_update_nav_states(has_claim, can_p, can_forge, can_relic, can_empire)
+		_update_nav_states(has_claim, can_stars, can_forge, can_relic, can_empire)
 	# Paliers visuels (pickaxe, Résonance, Sentinelle, Fortune, Aurore, reliques).
 	var tfp := VisualTiers.fingerprint(st)
 	if force or tfp != _tiers_fp:
@@ -950,6 +950,15 @@ func _on_buy_seal(id: String) -> void:
 		Game.vibrate(24)
 		var def: Dictionary = GameData.seal(id)
 		_toast("Sceau gravé : " + String(def.get("name", "")), "gold")
+	else:
+		Sfx.play("error")
+
+
+func _on_buy_stardust_well() -> void:
+	if Game.buy_stardust_well():
+		Sfx.play("unlock")
+		Game.vibrate(22)
+		_toast("Puits stellaire niveau %d" % Game.logic.stardust_well_level(Game.state), "gold")
 	else:
 		Sfx.play("error")
 

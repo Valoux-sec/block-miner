@@ -40,10 +40,10 @@ func _initialize() -> void:
 	var keys: Array = out.runs.keys()
 	for k in keys:
 		var r: Dictionary = out.runs[k]
-		printerr("%-18s sim=%7.1fh prest=%2d first=%7.1fs biome=%d depth=%d techs=%2d mach=%2d forge=%2d defis=%2d savoir=%s noyaux=%s hors-ligne=%s" % [
+		printerr("%-18s sim=%7.1fh prest=%2d first=%7.1fs biome=%d depth=%d techs=%2d mach=%2d forge=%2d defis=%2d puits=%2d savoir=%s noyaux=%s hors-ligne=%s" % [
 			k, float(r.simulated_seconds) / 3600.0, int(r.prestiges), float(r.first_prestige_s),
 			int(r.max_biome), int(r.max_depth), int(r.techs), int(r.machines),
-			int(r.eternal_level), int(r.challenge_tier), str(r.research), str(r.cores), str(r.offline_shards)
+			int(r.eternal_level), int(r.challenge_tier), int(r.stardust_well_level), str(r.research), str(r.cores), str(r.offline_shards)
 		])
 	print(JSON.stringify(out, "  "))
 	quit(0)
@@ -126,6 +126,10 @@ func _spend(s: Dictionary, profile: String, observe: Dictionary) -> void:
 			continue
 		if int(s.stardust) - ccost >= reserve_dust:
 			logic.buy_constellation(s, cid)
+	# Puits de poussière stellaire : absorbe la poussière une fois sceaux et constellations complets.
+	var well_guard := 0
+	while well_guard < 8 and logic.buy_stardust_well(s):
+		well_guard += 1
 	# 2. Technologies (savoir + noyaux).
 	for tid in _tech_priority(profile):
 		var guard := 0
@@ -405,6 +409,7 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 	rec["techs"] = logic.techs_total(s)
 	rec["eternal_level"] = logic.eternal_level(s)
 	rec["challenge_tier"] = logic.challenge_tier(s)
+	rec["stardust_well_level"] = logic.stardust_well_level(s)
 	rec["machines"] = logic.machines_total(s)
 	rec["seals"] = logic.seals_owned_total(s)
 	rec["relics"] = logic.relics_owned(s)

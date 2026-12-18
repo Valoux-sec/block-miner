@@ -37,6 +37,11 @@ const CHALLENGE_KINDS := [
 	{"id": "moisson", "title": "Moisson de l'ère", "desc": "Gagner %s éclats dans l'ère en cours.", "icon": "crystal", "color": "#FFD36A"},
 	{"id": "cadence", "title": "Cadence hors-ligne", "desc": "Atteindre %s éclats/s en production hors-ligne.", "icon": "moon", "color": "#5FF3E0"},
 ]
+# Poussière stellaire : puits permanent ouvert quand constellations et sceaux sont complets.
+const STARDUST_WELL_BASE_COST := 8
+const STARDUST_WELL_COST_GROWTH := 1.32
+const STARDUST_WELL_BONUS_PER_LEVEL := 0.10
+const STARDUST_WELL_MAX_LEVEL := 200
 const EXTRACTOR_RATE := 0.40
 const DRONE_RATE := 0.005
 const DRONE_OFFLINE_FLAT := 0.002

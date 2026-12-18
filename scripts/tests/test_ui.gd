@@ -622,6 +622,45 @@ func _run() -> void:
 	main._on_buy_seal("voie_destruction")
 	await get_tree().process_frame
 	_check(Game.logic.seal_level(Game.state, "voie_destruction") == 1, "sceau gravé depuis l'onglet Étoiles")
+	# Puits de poussière stellaire : verrouillé tant que sceaux ou constellations ne sont pas complets.
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "PUITS DE POUSSIÈRE STELLAIRE") and _node_has_text(main.panels_root, "Puits verrouillé") and _find_named_button(main.panels_root, "Puits de poussière stellaire") == null, "puits stellaire verrouillé avant la fin des sceaux et constellations")
+	for cdef in GameData.CONSTELLATIONS:
+		Game.state.constellations[String(cdef.id)] = int(cdef.max_level)
+	for sdef in GameData.SEALS:
+		Game.state.seals[String(sdef.id)] = int(sdef.max_level)
+	Game.state.stardust = 0
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "Niv. 0 / %d" % GameData.STARDUST_WELL_MAX_LEVEL) and _find_button(main.panels_root, "Puiser") != null, "puits stellaire ouvert une fois les sceaux et constellations terminés")
+	var poor_btn := _find_named_button(main.panels_root, "Puits de poussière stellaire")
+	_check(poor_btn != null and poor_btn.disabled, "bouton du puits stellaire désactivé sans poussière")
+	Game.state.stardust = 8
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var well_btn := _find_named_button(main.panels_root, "Puits de poussière stellaire")
+	_check(well_btn != null and not well_btn.disabled, "bouton du puits stellaire disponible")
+	if well_btn != null:
+		well_btn.pressed.emit()
+	await get_tree().process_frame
+	_check(Game.logic.stardust_well_level(Game.state) == 1 and int(Game.state.stardust) == 0, "puits stellaire acheté depuis l'onglet Étoiles")
+	# Coût formaté et bouton désactivé à haut niveau.
+	Game.state.stardust_well_level = 60
+	Game.state.stardust = 0
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var cost_txt := GameData.format_number(int(Game.logic.stardust_well_cost_info(Game.state).cost)) + " poussière"
+	var high_btn := _find_named_button(main.panels_root, "Puits de poussière stellaire")
+	_check(_node_has_text(main.panels_root, cost_txt) and high_btn != null and high_btn.disabled, "coût du puits stellaire formaté à haut niveau")
+	Game.state.stardust_well_level = GameData.STARDUST_WELL_MAX_LEVEL
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "Niveau max") and _find_button(main.panels_root, "Puiser") == null, "puits stellaire au niveau maximum")
 	main.show_tab("mine")
 	await get_tree().process_frame
 

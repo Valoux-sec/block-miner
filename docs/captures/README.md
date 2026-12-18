@@ -16,6 +16,8 @@ Captures réelles du jeu en portrait 1080 × 1920, générées hors écran par `
 | `12_collection_faille.png` | Codex : Cœur de Nova et Faille verrouillée |
 | `13_stars.png` | Étoiles : Renaissance, constellations |
 | `14_stars_sceaux.png` | Étoiles : sceaux d'éternité |
+| `15_stars_sceaux_bas.png` | Étoiles : bas des sceaux et puits de poussière stellaire verrouillé |
+| `15b_stars_puits.png` | Étoiles : puits de poussière stellaire ouvert (sceaux et constellations complets) |
 | `16_quests.png` | Défis : rituel du jour et quêtes |
 | `16b_quests_rendement.png` | Défis : défi de rendement répétable (Moisson de l'ère, palier suivant Cadence hors-ligne) |
 | `17_quests_chroniques.png` | Défis : chroniques de l'empire |
@@ -37,4 +39,4 @@ godot --path . res://scenes/capture.tscn
 BM_CAPTURE_DIR=/chemin/sortie godot --path . res://scenes/capture.tscn
 ```
 
-Le script `scripts/tests/capture.gd` produit 29 images : les 22 ci-dessus, plus 7 autres vues (bas des installations, branche Énergie, Ambre du codex, bas des sceaux, profondeurs de l'Aube, zones sûres sur Empire et Défis).
+Le script `scripts/tests/capture.gd` produit 30 images : les 24 ci-dessus, plus 6 autres vues (bas des installations, branche Énergie, Ambre du codex, profondeurs de l'Aube, zones sûres sur Empire et Défis).

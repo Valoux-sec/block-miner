@@ -555,7 +555,7 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 # CONSTELLATION / RENAISSANCE
 # ---------------------------------------------------------------------------
 
-static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable, on_seal: Callable = Callable()) -> Control:
+static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable, on_seal: Callable = Callable(), on_stardust_well: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("BOUCLE ÉTERNELLE", "Constellation", "Renaissance : repars du Sanctuaire de l'Aube avec des bénédictions qui rendent chaque ère plus rapide.", C_GOLD)
 	var scroll: ScrollContainer = parts[0]
@@ -692,6 +692,56 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 				sbtn.pressed.connect(on_seal.bind(sid))
 			saction.add_child(sbtn)
 		v.add_child(scard)
+
+	v.add_child(_section_title("PUITS DE POUSSIÈRE STELLAIRE"))
+	v.add_child(UiKit.make_label("Un puits répétable réservé aux joueurs qui ont terminé toutes les constellations et tous les sceaux.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var w_unlocked: bool = logic.stardust_well_unlocked(state)
+	var w_lvl: int = logic.stardust_well_level(state)
+	var w_info: Dictionary = logic.stardust_well_cost_info(state)
+	var w_maxed := bool(w_info.maxed)
+	var w_can: bool = logic.can_buy_stardust_well(state)
+	var w_mult: float = logic.stardust_well_multiplier(state)
+	var wcard := UiKit.make_panel(UiKit.card_hi_box(Color(C_GOLD, 0.48), 24, 18) if w_can else UiKit.card_box(24, 18))
+	var wrow := UiKit.make_row(18)
+	wrow.alignment = BoxContainer.ALIGNMENT_CENTER
+	wcard.add_child(wrow)
+	var wbadge := UiKit.make_badge("star", C_GOLD if w_unlocked else Color(0.55, 0.62, 0.78), 84.0)
+	wbadge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	wrow.add_child(wbadge)
+	var winfo := UiKit.make_col(5)
+	winfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	winfo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	wrow.add_child(winfo)
+	var whead := UiKit.make_row(10)
+	winfo.add_child(whead)
+	var wname := UiKit.make_label("Puits stellaire", 38, C_TEXT, "bold")
+	wname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	whead.add_child(wname)
+	if not w_unlocked:
+		whead.add_child(UiKit.make_pill("Verrouillé", Color(0.58, 0.65, 0.8), 26))
+		winfo.add_child(UiKit.make_label("Puits verrouillé : termine toutes les constellations et tous les sceaux pour l'ouvrir.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	else:
+		whead.add_child(UiKit.make_pill("Niv. %d / %d" % [w_lvl, GameData.STARDUST_WELL_MAX_LEVEL], C_GOLD if not w_maxed else C_GREEN, 26))
+		winfo.add_child(UiKit.make_label("Bonus permanent : poussière stellaire gagnée à la Renaissance ×%s." % GameData.format_decimal(w_mult, 2), 30, C_GOLD.lightened(0.25), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		var wpct := GameData.format_decimal(float(GameData.STARDUST_WELL_BONUS_PER_LEVEL) * 100.0, 1)
+		winfo.add_child(UiKit.make_label("Chaque niveau suivant ajoute %s %% et coûte plus cher. Le puits absorbe ta poussière stellaire en excès." % wpct, 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+		var waction := UiKit.make_col(6)
+		waction.custom_minimum_size.x = 236.0
+		waction.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		wrow.add_child(waction)
+		if w_maxed:
+			var wp := UiKit.make_pill("Niveau max", C_GREEN, 26)
+			wp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			waction.add_child(wp)
+		else:
+			waction.add_child(_cost_row("star", "%s poussière" % GameData.format_number(int(w_info.cost)), C_GOLD, int(state.stardust) >= int(w_info.cost)))
+			var wbtn := UiKit.make_button("Puiser", "primary" if w_can else "secondary", 236.0, 32, UiKit.TOUCH_MIN)
+			wbtn.accessibility_name = "Puits de poussière stellaire"
+			wbtn.disabled = not w_can
+			if on_stardust_well.is_valid():
+				wbtn.pressed.connect(on_stardust_well)
+			waction.add_child(wbtn)
+	v.add_child(wcard)
 
 	v.add_child(_section_title("BILAN DE L'ÈRE"))
 	var stats := UiKit.make_row(14)

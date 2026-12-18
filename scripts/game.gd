@@ -361,6 +361,14 @@ func buy_seal(id: String) -> bool:
 	return false
 
 
+func buy_stardust_well() -> bool:
+	if logic.buy_stardust_well(state):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
 func unlock_depth(biome_idx: int, depth_idx: int) -> bool:
 	if logic.unlock_depth(state, biome_idx, depth_idx):
 		_mark_changed()

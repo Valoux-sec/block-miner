@@ -52,6 +52,7 @@ func new_state(now: float = 0.0, today: String = "", yesterday: String = "") -> 
 		"seals": {},
 		"eternal_level": 0,
 		"challenge_tier": 0,
+		"stardust_well_level": 0,
 		"relics": {},
 		"constellations": {"clarte": 0, "puissance": 0, "heritage": 0, "maree": 0, "etoile": 0, "ruee": 0},
 		"collection": {},
@@ -217,6 +218,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 	# Éternité : absents des anciennes sauvegardes, ils démarrent à zéro.
 	s.eternal_level = clampi(int(raw.get("eternal_level", 0)), 0, GameData.ETERNAL_MAX_LEVEL)
 	s.challenge_tier = clampi(int(raw.get("challenge_tier", 0)), 0, GameData.CHALLENGE_MAX_TIER)
+	s.stardust_well_level = clampi(int(raw.get("stardust_well_level", 0)), 0, GameData.STARDUST_WELL_MAX_LEVEL)
 
 	var raw_relics: Dictionary = raw.get("relics", {}) if raw.get("relics", {}) is Dictionary else {}
 	s.relics = {}
@@ -1879,6 +1881,65 @@ func seal_lock_reason(state: Dictionary, id: String) -> String:
 
 
 # ---------------------------------------------------------------------------
+# Poussière stellaire : puits permanent de fin de partie
+# ---------------------------------------------------------------------------
+
+func constellations_all_maxed(state: Dictionary) -> bool:
+	for def in GameData.CONSTELLATIONS:
+		if constellation_level(state, String(def.id)) < int(def.max_level):
+			return false
+	return true
+
+
+func seals_all_maxed(state: Dictionary) -> bool:
+	for def in GameData.SEALS:
+		if seal_level(state, String(def.id)) < int(def.max_level):
+			return false
+	return true
+
+
+func stardust_well_unlocked(state: Dictionary) -> bool:
+	## Le puits s'ouvre quand toutes les constellations et tous les sceaux sont terminés.
+	return constellations_all_maxed(state) and seals_all_maxed(state)
+
+
+func stardust_well_level(state: Dictionary) -> int:
+	return clampi(int(state.get("stardust_well_level", 0)), 0, GameData.STARDUST_WELL_MAX_LEVEL)
+
+
+func stardust_well_multiplier(state: Dictionary) -> float:
+	if not stardust_well_unlocked(state):
+		return 1.0
+	return 1.0 + float(GameData.STARDUST_WELL_BONUS_PER_LEVEL) * float(stardust_well_level(state))
+
+
+func stardust_well_cost_info(state: Dictionary) -> Dictionary:
+	var lvl := stardust_well_level(state)
+	if lvl >= GameData.STARDUST_WELL_MAX_LEVEL:
+		return {"level": lvl, "next_level": lvl, "cost": 0, "maxed": true}
+	var raw := float(GameData.STARDUST_WELL_BASE_COST) * pow(float(GameData.STARDUST_WELL_COST_GROWTH), float(lvl))
+	return {"level": lvl, "next_level": lvl + 1, "cost": _capped_value(raw, true), "maxed": false}
+
+
+func can_buy_stardust_well(state: Dictionary) -> bool:
+	if not stardust_well_unlocked(state):
+		return false
+	var info := stardust_well_cost_info(state)
+	if bool(info.maxed):
+		return false
+	return int(state.stardust) >= int(info.cost)
+
+
+func buy_stardust_well(state: Dictionary) -> bool:
+	if not can_buy_stardust_well(state):
+		return false
+	var info := stardust_well_cost_info(state)
+	state.stardust = int(state.stardust) - int(info.cost)
+	state.stardust_well_level = int(info.next_level)
+	return true
+
+
+# ---------------------------------------------------------------------------
 # Profondeurs et biomes
 # ---------------------------------------------------------------------------
 
@@ -1984,7 +2045,10 @@ func prestige_reward(state: Dictionary) -> int:
 	var run := float(state.run_shards_earned)
 	if run < threshold:
 		return 0
-	return maxi(1, int(floor(3.0 * pow(run / threshold, 0.55))))
+	var raw := 3.0 * pow(run / threshold, 0.55) * stardust_well_multiplier(state)
+	if not is_finite(raw) or raw >= float(GameData.MAX_ECONOMY_VALUE):
+		return int(GameData.MAX_ECONOMY_VALUE)
+	return maxi(1, int(floor(raw)))
 
 
 func prestige(state: Dictionary) -> int:

@@ -259,6 +259,20 @@ func _run() -> void:
 	await _scroll_to_text(main.panels_root, "BILAN DE L'ÈRE")
 	_clear_toasts()
 	await _snap("15_stars_sceaux_bas.png")
+	var well_state := _make_state()
+	for cdef in GameData.CONSTELLATIONS:
+		well_state.constellations[String(cdef.id)] = int(cdef.max_level)
+	for sdef in GameData.SEALS:
+		well_state.seals[String(sdef.id)] = int(sdef.max_level)
+	well_state.stardust_well_level = 3
+	well_state.stardust = 24
+	Game.replace_state_for_debug(well_state)
+	main.show_tab("stars")
+	await get_tree().create_timer(0.2).timeout
+	await _scroll_to_text(main.panels_root, "PUITS DE POUSSIÈRE STELLAIRE")
+	_clear_toasts()
+	await _snap("15b_stars_puits.png")
+	Game.replace_state_for_debug(_make_state())
 
 	# 6. Défis : rituel, quêtes, chroniques, exploits.
 	Game.state.run_shards_earned = 13000000
