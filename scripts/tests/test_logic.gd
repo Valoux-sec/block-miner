@@ -64,6 +64,7 @@ func _initialize() -> void:
 	_test_milestones_and_achievements()
 	_test_offline_empire()
 	_test_migration_v2()
+	_test_eternity_endgame()
 	_test_balance_progression()
 
 	print("\nRÉSULTAT LOGIQUE: %d réussis, %d échoués" % [_passed, _failed])
@@ -1065,11 +1066,14 @@ func _test_migration_v2() -> void:
 	_check(logic.upgrade_level(s, "pickaxe") == 4 and logic.upgrade_level(s, "sentinel") == 2 and logic.relic_level(s, "plume") == 2, "anciens acquis conservés")
 	_check(s.biomes_unlocked.size() == 6 and bool(s.biomes_unlocked[1]) and not bool(s.biomes_unlocked[5]), "biomes complétés à 6 sans perdre Jade")
 	_check(int(s.research) == 0 and int(s.cores) == 0 and logic.machines_total(s) == 0 and logic.techs_total(s) == 0 and logic.seals_owned_total(s) == 0, "nouveaux champs initialisés par défaut")
+	_check(logic.eternal_level(s) == 0 and logic.challenge_tier(s) == 0, "Éternité initialisée à zéro sur une sauvegarde v1")
 	_check(s.depths_unlocked.size() == 6 and s.depths_unlocked[0].size() == 3 and int(s.current_depth) == 0, "profondeurs initialisées")
 	_check(int(s.block.biome) == 1 and int(s.block.depth) == 0 and s.block.kind == "normal" and _near(float(s.block.hp), 40.0), "bloc en cours conservé")
 	_check(s.collection is Dictionary and s.collection.is_empty() and s.milestones_claimed is Dictionary, "codex et chroniques prêts")
 	var cur := _fresh(0.0)
 	cur.stats.prestiges = 2
+	cur.eternal_level = 2
+	cur.challenge_tier = 3
 	cur.machines["drill"] = 3
 	cur.techs["frappe"] = 2
 	cur.techs["singularite"] = 1
@@ -1090,6 +1094,7 @@ func _test_migration_v2() -> void:
 	var s2: Dictionary = logic.sanitize_state(parsed)
 	_check(int(s2.machines.drill) == 3 and int(s2.techs.frappe) == 2 and int(s2.techs.singularite) == 1 and int(s2.seals.eveil_faille) == 1, "nouveaux acquis relus après JSON")
 	_check(int(s2.cores) == 7 and int(s2.research) == 55 and int(s2.collection["aube_0_0"]) == 2 and bool(s2.collection_completed.get("0:0", false)), "codex et monnaies relus après JSON")
+	_check(logic.eternal_level(s2) == 2 and logic.challenge_tier(s2) == 3, "Forge et défis relus après JSON")
 	_check(bool(s2.biomes_unlocked[5]) and bool(s2.depths_unlocked[5][1]) and int(s2.current_biome) == 5 and int(s2.current_depth) == 1, "Faille et profondeur conservées")
 	_check(s2.block.kind == "boss" and bool(s2.block.legendary) and int(s2.block.depth) == 1 and int(s2.block.phases) == 3, "gardien légendaire conservé")
 	_check(String(s2.active_event.id) == "filon_riche" and bool(s2.milestones_claimed.get("m_rare", false)), "événement et chroniques relus")
@@ -1097,6 +1102,83 @@ func _test_migration_v2() -> void:
 	no_seal["seals"] = {}
 	var s3: Dictionary = logic.sanitize_state(no_seal)
 	_check(not bool(s3.biomes_unlocked[5]) and int(s3.current_biome) == 0, "Faille retirée si le sceau manque")
+
+
+func _test_eternity_endgame() -> void:
+	print("• Éternité : Forge primordiale et défis de rendement")
+	var s := _fresh(0.0)
+	_check(logic.eternal_level(s) == 0 and logic.challenge_tier(s) == 0, "éternité initialisée à zéro")
+	_check(_near(logic.eternal_multiplier(s), 1.0), "aucun bonus éternel au départ")
+	var cost: Dictionary = logic.eternal_cost_info(s)
+	_check(int(cost.cores) == 80 and int(cost.research) == 600 and not bool(cost.maxed), "coût initial de la Forge primordiale")
+	_check(not logic.eternal_unlocked(s) and not logic.can_buy_eternal(s), "Forge verrouillée sans l'Éveil de la Faille")
+	s.cores = 80
+	s.research = 600
+	_check(not logic.can_buy_eternal(s) and not logic.buy_eternal(s), "forge non achetable avant l'Éveil de la Faille")
+	s.seals["eveil_faille"] = 1
+	_check(logic.eternal_unlocked(s) and logic.can_buy_eternal(s), "Forge débloquée par l'Éveil de la Faille")
+	s.research = 599
+	_check(not logic.can_buy_eternal(s), "Savoir insuffisant pour la forge")
+	s.research = 600
+	var mult_before: float = logic.shards_multiplier(s)
+	_check(logic.can_buy_eternal(s) and logic.buy_eternal(s), "premier niveau de la Forge primordiale")
+	_check(logic.eternal_level(s) == 1 and int(s.cores) == 0 and int(s.research) == 0, "Noyaux et Savoir débités")
+	_check(_near(logic.eternal_multiplier(s), 1.08) and _near(logic.shards_multiplier(s), mult_before * 1.08), "bonus éternel : +8 % d'éclats par niveau")
+	var next_cost: Dictionary = logic.eternal_cost_info(s)
+	_check(int(next_cost.cores) == 109 and int(next_cost.research) == 816, "coût croissant de la Forge primordiale")
+	var e0 := _fresh(0.0)
+	e0.machines["drone"] = 1
+	e0.machines["refinery"] = 1
+	e0.machines["reactor"] = 5
+	var drone0: float = logic.drone_rps(e0)
+	var refinery0: float = logic.refinery_cps(e0)
+	var e1 := _fresh(0.0)
+	e1.eternal_level = 2
+	e1.machines["drone"] = 1
+	e1.machines["refinery"] = 1
+	e1.machines["reactor"] = 5
+	_check(_near(logic.drone_rps(e1), drone0 * 1.16) and _near(logic.refinery_cps(e1), refinery0 * 1.16), "bonus éternel : Savoir et Noyaux +8 % par niveau")
+	var top := _fresh(0.0)
+	top.eternal_level = 180
+	var top_cost: Dictionary = logic.eternal_cost_info(top)
+	_check(int(top_cost.cores) <= DataScript.MAX_ECONOMY_VALUE and int(top_cost.research) <= DataScript.MAX_ECONOMY_VALUE, "coût de la forge plafonné")
+	top.eternal_level = 9999
+	_check(logic.eternal_level(top) == DataScript.ETERNAL_MAX_LEVEL and bool(logic.eternal_cost_info(top).maxed), "niveau de forge borné")
+	s.eternal_level = 4
+	s.challenge_tier = 6
+	s.stats.prestiges = 1
+	s.run_shards_earned = logic.prestige_threshold(s)
+	logic.prestige(s)
+	_check(logic.eternal_level(s) == 4 and logic.challenge_tier(s) == 6, "Forge et défis conservés à la Renaissance")
+	var dirty: Dictionary = logic.sanitize_state({"version": 1, "eternal_level": -5, "challenge_tier": 999999})
+	_check(int(dirty.eternal_level) == 0 and logic.challenge_tier(dirty) == DataScript.CHALLENGE_MAX_TIER, "champs Éternité bornés au chargement")
+	var c := _fresh(0.0)
+	var c0: Dictionary = logic.challenge_info(c)
+	_check(String(c0.kind) == "moisson" and int(c0.target) == 5000000 and bool(c0.locked) and not bool(c0.claimable), "défi 1 : Moisson de l'ère verrouillée avant la Faille")
+	_check(int(c0.cores) == 6 and int(c0.research) == 120, "récompense initiale du défi de rendement")
+	c.run_shards_earned = 5000000
+	_check(not bool(logic.claim_challenge(c).get("ok", false)), "défi verrouillé non réclamable sans l'Éveil de la Faille")
+	c.seals["eveil_faille"] = 1
+	_check(logic.challenges_unlocked(c), "défis de rendement débloqués par l'Éveil de la Faille")
+	c.run_shards_earned = 0
+	c.run_shards_earned = 1999999
+	_check(not logic.is_challenge_claimable(c) and not bool(logic.claim_challenge(c).get("ok", false)), "défi non réclamable avant le seuil")
+	c.run_shards_earned = 5000000
+	_check(logic.is_challenge_claimable(c), "Moisson de l'ère prête à 5 M")
+	var res: Dictionary = logic.claim_challenge(c)
+	_check(bool(res.ok) and int(res.tier) == 0 and int(c.cores) == 6 and int(c.research) == 120 and logic.challenge_tier(c) == 1, "défi 1 réclamé : Noyaux et Savoir crédités")
+	var c1: Dictionary = logic.challenge_info(c)
+	_check(String(c1.kind) == "cadence" and int(c1.target) == 2500 and not bool(c1.claimable), "défi 2 : Cadence hors-ligne (2 500 éclats/s)")
+	c.machines["extractor"] = 600
+	c.machines["reactor"] = 200
+	_check(logic.offline_sps(c) >= 2500.0 and logic.is_challenge_claimable(c), "Cadence hors-ligne prête")
+	var res2: Dictionary = logic.claim_challenge(c)
+	_check(bool(res2.ok) and int(res2.tier) == 1 and int(c.cores) == 14 and int(c.research) == 264, "défi 2 réclamé : récompense revalorisée")
+	var c2: Dictionary = logic.challenge_info(c)
+	_check(String(c2.kind) == "moisson" and int(c2.target) == 12000000, "défi 3 : Moisson renforcée (12 M)")
+	c.challenge_tier = DataScript.CHALLENGE_MAX_TIER
+	var c_max: Dictionary = logic.challenge_info(c)
+	_check(bool(c_max.maxed) and not bool(c_max.claimable) and not bool(logic.claim_challenge(c).get("ok", false)), "paliers de rendement bornés au maximum")
 
 
 func _test_balance_progression() -> void:

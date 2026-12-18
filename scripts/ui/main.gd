@@ -568,13 +568,13 @@ func _rebuild_panel(keep_scroll: bool = true) -> void:
 		"forge":
 			panel = PanelBuilders.build_forge(Game.state, _on_buy_upgrade)
 		"empire":
-			panel = PanelBuilders.build_empire(Game.state, _empire_subtab, _on_buy_machine, _on_buy_tech, _on_switch_empire_subtab)
+			panel = PanelBuilders.build_empire(Game.state, _empire_subtab, _on_buy_machine, _on_buy_tech, _on_switch_empire_subtab, _on_buy_eternal)
 		"relics":
 			panel = PanelBuilders.build_relics(Game.state, _on_refine_relic, _on_switch_relics_subtab, _relics_subtab)
 		"stars":
 			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed, _on_buy_seal)
 		"quests":
-			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone)
+			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone, _on_claim_challenge)
 	if panel != null:
 		panels_root.add_child(panel)
 		if panel is ScrollContainer:
@@ -792,7 +792,7 @@ func _refresh_hud(force: bool = false) -> void:
 	var can_forge: bool = Game.logic.can_buy_any_upgrade(st)
 	var can_relic: bool = Game.logic.can_refine_any_relic(st)
 	var can_unlock: bool = Game.logic.can_unlock_any_biome(st)
-	var can_empire: bool = Game.logic.can_buy_any_machine(st) or Game.logic.can_buy_any_tech(st)
+	var can_empire: bool = Game.logic.can_buy_any_machine(st) or Game.logic.can_buy_any_tech(st) or Game.logic.can_buy_eternal(st)
 	if _biome_badge != null:
 		_biome_badge.visible = can_unlock
 	if _biome_btn != null:
@@ -950,6 +950,25 @@ func _on_buy_seal(id: String) -> void:
 		Game.vibrate(24)
 		var def: Dictionary = GameData.seal(id)
 		_toast("Sceau gravé : " + String(def.get("name", "")), "gold")
+	else:
+		Sfx.play("error")
+
+
+func _on_buy_eternal() -> void:
+	if Game.buy_eternal():
+		Sfx.play("unlock")
+		Game.vibrate(24)
+		_toast("Forge primordiale niveau %d" % Game.logic.eternal_level(Game.state), "violet")
+	else:
+		Sfx.play("error")
+
+
+func _on_claim_challenge() -> void:
+	var res: Dictionary = Game.claim_challenge()
+	if bool(res.get("ok", false)):
+		Sfx.play("claim")
+		Game.vibrate(18)
+		_toast("Défi de rendement %d terminé : +%s noyaux, +%s savoir" % [int(res.tier) + 1, GameData.format_number(int(res.cores)), GameData.format_number(int(res.research))], "teal")
 	else:
 		Sfx.play("error")
 

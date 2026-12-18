@@ -350,6 +350,31 @@ func _run() -> void:
 	main._on_switch_empire_subtab("machines")
 	await get_tree().process_frame
 
+	# Éternité : Forge primordiale (verrouillée sans l'Éveil de la Faille, puis achetable et au maximum).
+	Game.state.seals.erase("eveil_faille")
+	Game.state.cores = 1000
+	Game.state.research = 100000
+	main._on_switch_empire_subtab("eternity")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._empire_subtab == "eternity" and _node_has_text(main.panels_root, "FORGE PRIMORDIALE") and _node_has_text(main.panels_root, "Forge verrouillée") and _find_button(main.panels_root, "Fondre") == null, "Forge verrouillée sans l'Éveil de la Faille")
+	Game.state.seals["eveil_faille"] = 1
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "Noyau primordial") and _find_button(main.panels_root, "Fondre") != null, "sous-onglet Éternité affiché")
+	var forge_before: int = Game.logic.eternal_level(Game.state)
+	main._on_buy_eternal()
+	await get_tree().process_frame
+	_check(Game.logic.eternal_level(Game.state) == forge_before + 1 and _node_has_text(main.panels_root, "Niv. %d" % (forge_before + 1)), "Forge primordiale fondue depuis l'Empire")
+	Game.state.eternal_level = GameData.ETERNAL_MAX_LEVEL
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "Niveau max") and _find_button(main.panels_root, "Fondre") == null, "Forge primordiale au niveau maximum")
+	Game.state.eternal_level = forge_before + 1
+	main._on_switch_empire_subtab("machines")
+	await get_tree().process_frame
+
 	# Défilement : conservé pendant les reconstructions, remis en haut au changement d'onglet/sous-onglet.
 	var empire_scroll := _panel_scroll_node(main)
 	_check(empire_scroll != null, "panneau Empire défilable")
@@ -437,6 +462,31 @@ func _run() -> void:
 	main._on_claim_milestone("m_rare")
 	await get_tree().process_frame
 	_check(bool(Game.state.milestones_claimed.get("m_rare", false)), "chronique réclamée depuis les Défis")
+
+	# Défis de rendement : verrouillés sans l'Éveil de la Faille, puis répétables et bornés.
+	Game.state.challenge_tier = 0
+	Game.state.run_shards_earned = 5000000
+	Game.state.cores = 0
+	Game.state.research = 0
+	Game.state.seals.erase("eveil_faille")
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "DÉFIS DE RENDEMENT") and _node_has_text(main.panels_root, "Défis verrouillés") and _find_named_button(main.panels_root, "Défi de rendement") == null, "défis de rendement verrouillés sans l'Éveil de la Faille")
+	Game.state.seals["eveil_faille"] = 1
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "Moisson de l'ère") and _node_has_text(main.panels_root, "Palier suivant : Cadence hors-ligne"), "défi de rendement affiché")
+	main._on_claim_challenge()
+	await get_tree().process_frame
+	_check(Game.logic.challenge_tier(Game.state) == 1 and int(Game.state.cores) == 6 and int(Game.state.research) == 120 and _node_has_text(main.panels_root, "Cadence hors-ligne"), "défi de rendement réclamé")
+	Game.state.challenge_tier = GameData.CHALLENGE_MAX_TIER
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "Tous les paliers de rendement sont terminés") and _find_button(main.panels_root, "Terminé") != null, "défis de rendement au palier maximum")
+	Game.state.seals.erase("eveil_faille")
+	Game.state.challenge_tier = 0
 
 	# Modale des sanctuaires.
 	Game.state.shards = 10000

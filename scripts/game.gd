@@ -385,6 +385,22 @@ func claim_milestone(id: String) -> bool:
 	return false
 
 
+func buy_eternal() -> bool:
+	if logic.buy_eternal(state):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func claim_challenge() -> Dictionary:
+	var res: Dictionary = logic.claim_challenge(state)
+	if bool(res.get("ok", false)):
+		_mark_changed()
+		persist()
+	return res
+
+
 func prestige() -> int:
 	var reward := logic.prestige(state)
 	if reward > 0:

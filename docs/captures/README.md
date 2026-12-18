@@ -9,6 +9,7 @@ Captures réelles du jeu en portrait 1080 × 1920, générées hors écran par `
 | `02b_forge_toast.png` | Toast de découverte sur un panneau : bandeau opaque au-dessus des onglets, sans masquer le titre |
 | `03_empire_machines.png` | Empire, sous-onglet Installations |
 | `05_empire_techs.png` | Empire, sous-onglet Technologies |
+| `05b_empire_eternite.png` | Empire, sous-onglet Éternité : Forge primordiale (puits de Noyaux et de Savoir) |
 | `08_relics.png` | Reliques, sous-onglet Reliques |
 | `09_relics_bas.png` | Reliques verrouillées et relique de la Faille |
 | `10_collection.png` | Reliques, sous-onglet Collection (codex des minerais) |
@@ -16,6 +17,7 @@ Captures réelles du jeu en portrait 1080 × 1920, générées hors écran par `
 | `13_stars.png` | Étoiles : Renaissance, constellations |
 | `14_stars_sceaux.png` | Étoiles : sceaux d'éternité |
 | `16_quests.png` | Défis : rituel du jour et quêtes |
+| `16b_quests_rendement.png` | Défis : défi de rendement répétable (Moisson de l'ère, palier suivant Cadence hors-ligne) |
 | `17_quests_chroniques.png` | Défis : chroniques de l'empire |
 | `18_quests_exploits.png` | Défis : exploits |
 | `19_biomes_haut.png` | Modale Sanctuaires & Profondeurs (haut) |
@@ -35,4 +37,4 @@ godot --path . res://scenes/capture.tscn
 BM_CAPTURE_DIR=/chemin/sortie godot --path . res://scenes/capture.tscn
 ```
 
-Le script `scripts/tests/capture.gd` produit 27 images : les 20 ci-dessus, plus 7 autres vues (bas des installations, branche Énergie, Ambre du codex, bas des sceaux, profondeurs de l'Aube, zones sûres sur Empire et Défis).
+Le script `scripts/tests/capture.gd` produit 29 images : les 22 ci-dessus, plus 7 autres vues (bas des installations, branche Énergie, Ambre du codex, bas des sceaux, profondeurs de l'Aube, zones sûres sur Empire et Défis).

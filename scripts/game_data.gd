@@ -20,6 +20,23 @@ const FEVER_MULT := 3.0
 const PRESTIGE_THRESHOLD := 60000000
 const PRESTIGE_THRESHOLD_GROWTH := 1.5
 const MAX_ECONOMY_VALUE := 1000000000000000000
+# Éternité : Forge primordiale (puits permanent de Noyaux et de Savoir) et défis de rendement.
+const ETERNAL_BASE_CORES := 80
+const ETERNAL_BASE_RESEARCH := 600
+const ETERNAL_COST_GROWTH := 1.36
+const ETERNAL_BONUS_PER_LEVEL := 0.08
+const ETERNAL_MAX_LEVEL := 200
+const CHALLENGE_SHARD_BASE := 5000000.0
+const CHALLENGE_RATE_BASE := 2500.0
+const CHALLENGE_TARGET_GROWTH := 2.4
+const CHALLENGE_REWARD_CORES := 6
+const CHALLENGE_REWARD_RESEARCH := 120
+const CHALLENGE_REWARD_GROWTH := 1.2
+const CHALLENGE_MAX_TIER := 9999
+const CHALLENGE_KINDS := [
+	{"id": "moisson", "title": "Moisson de l'ère", "desc": "Gagner %s éclats dans l'ère en cours.", "icon": "crystal", "color": "#FFD36A"},
+	{"id": "cadence", "title": "Cadence hors-ligne", "desc": "Atteindre %s éclats/s en production hors-ligne.", "icon": "moon", "color": "#5FF3E0"},
+]
 const EXTRACTOR_RATE := 0.40
 const DRONE_RATE := 0.005
 const DRONE_OFFLINE_FLAT := 0.002

@@ -40,10 +40,10 @@ func _initialize() -> void:
 	var keys: Array = out.runs.keys()
 	for k in keys:
 		var r: Dictionary = out.runs[k]
-		printerr("%-18s sim=%7.1fh prest=%2d first=%7.1fs biome=%d depth=%d techs=%2d mach=%2d savoir=%s noyaux=%s hors-ligne=%s" % [
+		printerr("%-18s sim=%7.1fh prest=%2d first=%7.1fs biome=%d depth=%d techs=%2d mach=%2d forge=%2d defis=%2d savoir=%s noyaux=%s hors-ligne=%s" % [
 			k, float(r.simulated_seconds) / 3600.0, int(r.prestiges), float(r.first_prestige_s),
 			int(r.max_biome), int(r.max_depth), int(r.techs), int(r.machines),
-			str(r.research), str(r.cores), str(r.offline_shards)
+			int(r.eternal_level), int(r.challenge_tier), str(r.research), str(r.cores), str(r.offline_shards)
 		])
 	print(JSON.stringify(out, "  "))
 	quit(0)
@@ -95,6 +95,9 @@ func _spend(s: Dictionary, profile: String, observe: Dictionary) -> void:
 	for qi in 3:
 		if logic.is_quest_claimable(s, qi):
 			logic.claim_quest(s, qi)
+	for ch_guard in 8:
+		if not logic.is_challenge_claimable(s) or not bool(logic.claim_challenge(s).get("ok", false)):
+			break
 	for def in GameData.RELICS:
 		var rid := String(def.id)
 		var refine_guard := 0
@@ -241,6 +244,10 @@ func _spend(s: Dictionary, profile: String, observe: Dictionary) -> void:
 		if not allow_u:
 			break
 		logic.buy_upgrade(s, target)
+	# 7. Éternité : fondre les Noyaux et le Savoir excédentaires dans la Forge primordiale.
+	var eternal_guard := 0
+	while eternal_guard < 3 and logic.buy_eternal(s):
+		eternal_guard += 1
 	_observe(s, observe)
 
 
@@ -396,6 +403,8 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 	rec["collection"] = logic.collection_count(s)
 	rec["collections_done"] = logic.collection_completed_count(s)
 	rec["techs"] = logic.techs_total(s)
+	rec["eternal_level"] = logic.eternal_level(s)
+	rec["challenge_tier"] = logic.challenge_tier(s)
 	rec["machines"] = logic.machines_total(s)
 	rec["seals"] = logic.seals_owned_total(s)
 	rec["relics"] = logic.relics_owned(s)

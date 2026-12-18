@@ -11,11 +11,12 @@ Jeu de minage clicker / idle original, développé avec **Godot 4.8** et exporta
 - **Minage** : touchez le cristal pour frapper, enchaînez les coups pour monter le combo, remplissez la jauge de **Ruée** (×3 éclats pendant 8 s). Les effets de combo gagnent en intensité avec la **Résonance**. Types de blocs : filon normal, doré, minerai rare, grande veine, gardien (et gardien légendaire après une Renaissance).
 - **Forge** : 4 améliorations (Pic d'Aurore, Résonance, Sentinelle, Veine dorée).
 - **Empire minier** : 6 installations (Foreuse sismique, Extracteur à pompe, Convoyeur orbital, Raffinerie de noyaux, Essaim de drones, Centrale énergétique) reliées par un réseau d'énergie, plus **20 technologies** réparties en 4 branches (Destruction, Extraction, Automatisation, Énergie) et 6 sceaux éternels. Machines, technologies et savoir/noyaux persistent après la Renaissance.
+- **Éternité** : la **Forge primordiale** (sous-onglet Éternité de l'Empire, débloquée par le sceau de l'Éveil de la Faille) est un puits permanent de Noyaux et de Savoir ; chaque niveau coûte plus cher et renforce de 8 % les éclats, le Savoir et les Noyaux produits. Conservée à la Renaissance.
 - **Sentinelle et automatisation** : frappes automatiques, production d'éclats, de Savoir et de Noyaux, gains hors-ligne (plafond 12 h, +1 h par niveau d'Autonomie complète) calculés sur les blocs brisés et l'empire.
 - **Reliques** : 6 reliques de gardiens (dont l'Éclat Primordial de la Faille), affinables jusqu'au niveau 5 avec des cristaux.
 - **Renaissance** : convertit les éclats de l'ère en poussière stellaire (seuil croissant de ×1,5 par Renaissance), dépensée dans 6 constellations et 6 sceaux ; Cartes éternelles conserve les profondeurs, Éveil de la Faille ouvre le biome ultime.
 - **Gardiens et événements** : gardiens à 2 ou 3 phases avec capacités propres (Voile, Sève régénérante, Marée, Forge, Cœur stellaire, Écho primitif), 9 événements miniers temporaires non bloquants (filons riches, surcharges, failles instables…).
-- **Défis et chroniques** : rituel du jour à série douce (7 jours), 3 quêtes quotidiennes, 20 exploits, 11 chroniques de l'empire et statistiques de progression.
+- **Défis et chroniques** : rituel du jour à série douce (7 jours), 3 quêtes quotidiennes, **défis de rendement répétables, toujours plus exigeants** (Moisson de l'ère puis Cadence hors-ligne, débloqués par l'Éveil de la Faille, récompensés en Noyaux et Savoir), 20 exploits, 11 chroniques de l'empire et statistiques de progression.
 - **Sauvegarde v2** : JSON atomique avec fichier de secours, migration implicite des sauvegardes v1 sans perte d'acquis, sauvegarde automatique et à la mise en pause.
 - **Audio** : tous les sons et la musique d'ambiance sont synthétisés par le jeu (aucun fichier audio externe) ; la musique et le son de Renaissance sont préparés en arrière-plan seulement si la musique est activée, sinon à la demande.
 - **Visuels** : 100 % procéduraux et vectoriels (shader d'aurore, cristaux, particules, icônes dessinées) ; polices Google Fonts OFL embarquées.
@@ -33,10 +34,10 @@ Ou ouvrez `project.godot` dans l'éditeur Godot et lancez la scène `res://scene
 Commandes de test (avec la console Godot) :
 
 ```bash
-# 381 tests de règles, de sauvegarde atomique, de migration v1 → v2 et de rotation du fichier de secours
+# 411 tests de règles, de sauvegarde atomique, de migration v1 → v2, d'Éternité et de rotation du fichier de secours
 godot --headless --path . --script res://scripts/tests/test_logic.gd
 
-# 223 vérifications de l'interface (6 onglets, Empire, techs, codex, sceaux, chroniques, modales, accessibilité, audio)
+# 231 vérifications de l'interface (6 onglets, Empire, techs, Éternité, défis de rendement, codex, sceaux, chroniques, modales, accessibilité, audio)
 godot --headless --path . res://scenes/test_ui.tscn
 
 # 5 vérifications du démarrage réel (musique coupée, puis réactivée)
@@ -91,7 +92,7 @@ project.godot              Configuration Godot (1080×1920, portrait, autoloads 
 export_presets.cfg         Presets d'export : Android (APK debug), Android AAB (release signé) et Windows Desktop
 scenes/main.tscn           Scène principale
 scripts/game_data.gd       Contenus et équilibrage (biomes, profondeurs, codex, machines, techs, sceaux, événements, défis)
-scripts/game_logic.gd      Règles pures (combat, empire, énergie, Renaissance, hors-ligne, codex, défis)
+scripts/game_logic.gd      Règles pures (combat, empire, énergie, Renaissance, Éternité, hors-ligne, codex, défis)
 scripts/game.gd            Autoload Game : état, sauvegarde atomique, horloge, actions
 scripts/sfx.gd             Autoload Sfx : synthèse des sons et de la musique
 scripts/ui/                Interface : HUD, onglets, panneaux, modales, effets, décor

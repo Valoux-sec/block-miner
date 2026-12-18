@@ -439,7 +439,7 @@ static func _machine_preview(state: Dictionary, id: String) -> String:
 	return ""
 
 
-static func build_empire(state: Dictionary, subtab: String, on_machine: Callable, on_tech: Callable, on_switch: Callable) -> Control:
+static func build_empire(state: Dictionary, subtab: String, on_machine: Callable, on_tech: Callable, on_switch: Callable, on_eternal: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("EMPIRE MINIER", "Empire", "Construis, étudie et alimente ton empire : bâtis une machine qui produit même quand tu poses le pic.", C_VIOLET)
 	var scroll: ScrollContainer = parts[0]
@@ -452,7 +452,7 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 	var eff := int(round(logic.power_efficiency(state) * 100.0))
 	var eff_col := C_GREEN if eff >= 99 else (C_GOLD if eff >= 70 else C_CORAL)
 	v.add_child(UiKit.make_label("Efficacité des machines : %d %%  •  hors-ligne : %s éclats/s (plafond %d h)" % [eff, GameData.format_decimal(logic.offline_sps(state), 2), int(round(float(logic.offline_cap_seconds(state)) / 3600.0))], 28, eff_col if eff < 99 else C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
-	v.add_child(_subtab_row([["machines", "Installations"], ["techs", "Technologies"]], subtab, on_switch))
+	v.add_child(_subtab_row([["machines", "Installations"], ["techs", "Technologies"], ["eternity", "Éternité"]], subtab, on_switch))
 	if subtab == "machines":
 		v.add_child(_section_title("INSTALLATIONS"))
 		for def in GameData.MACHINES:
@@ -492,7 +492,7 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 			action.add_child(btn)
 			v.add_child(card)
 		v.add_child(_tip_card("bolt", "Chaque installation consomme de l'énergie. Ajoute des centrales ou améliore le réseau pour éviter le ralenti (minimum 35 %).", C_GOLD))
-	else:
+	elif subtab == "techs":
 		for branch in GameData.TECH_BRANCHES:
 			var branch_id := String(branch.id)
 			var bcol := Color(String(branch.color))
@@ -546,6 +546,8 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 					btn.pressed.connect(on_tech.bind(id))
 					action.add_child(btn)
 				v.add_child(card)
+	elif subtab == "eternity":
+		_append_eternity_section(v, state, on_eternal)
 	return scroll
 
 
@@ -734,7 +736,7 @@ static func _reward_text(rewards: Dictionary) -> String:
 	return " ".join(parts) if not parts.is_empty() else "Récompense"
 
 
-static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable()) -> Control:
+static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable(), on_claim_challenge: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("DÉFIS DE L'AUBE", "Défis", "Des objectifs quotidiens, un rituel et des exploits pour transformer chaque session en récompense.", C_TEAL)
 	var scroll: ScrollContainer = parts[0]
@@ -827,6 +829,8 @@ static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_b
 		qbtn.pressed.connect(on_claim_quest.bind(i))
 		qaction.add_child(qbtn)
 		v.add_child(qcard)
+
+	_append_rendement_section(v, state, on_claim_challenge)
 
 	# Chroniques de l'empire : objectifs permanents.
 	var m_done := 0
@@ -924,6 +928,140 @@ static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_b
 		aaction.add_child(abtn)
 		v.add_child(acard)
 	return scroll
+
+
+# ---------------------------------------------------------------------------
+# ÉTERNITÉ : FORGE PRIMORDIALE ET DÉFIS DE RENDEMENT
+# ---------------------------------------------------------------------------
+
+static func _append_locked_card(v: VBoxContainer, title: String, desc: String) -> void:
+	var card := UiKit.make_panel(UiKit.card_box(24, 18))
+	var row := UiKit.make_row(16)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	card.add_child(row)
+	var badge := UiKit.make_badge("lock", Color(0.55, 0.62, 0.78), 74.0)
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(badge)
+	var col := UiKit.make_col(4)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(col)
+	col.add_child(UiKit.make_label(title, 34, C_TEXT, "bold"))
+	col.add_child(UiKit.make_label(desc, 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	v.add_child(card)
+
+
+static func _append_eternity_section(v: VBoxContainer, state: Dictionary, on_eternal: Callable) -> void:
+	var logic = Game.logic
+	v.add_child(_section_title("FORGE PRIMORDIALE", C_VIOLET.lightened(0.2)))
+	v.add_child(UiKit.make_label("Un puits permanent de Noyaux et de Savoir : chaque niveau renforce de 8 % les éclats, le Savoir et les Noyaux produits. Conservé à la Renaissance.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	if not logic.eternal_unlocked(state):
+		_append_locked_card(v, "Forge verrouillée", "Grave le sceau de l'Éveil de la Faille pour ouvrir la Faille Primordiale et la Forge primordiale.")
+		v.add_child(_tip_card("moon", "Défis de rendement : Moisson de l'ère (éclats gagnés dans l'ère) puis Cadence hors-ligne (éclats/s automatiques), en paliers répétables, toujours plus exigeants.", C_TEAL))
+		return
+	var e_lvl: int = logic.eternal_level(state)
+	var e_info: Dictionary = logic.eternal_cost_info(state)
+	var e_maxed := bool(e_info.maxed)
+	var e_can: bool = logic.can_buy_eternal(state)
+	var e_mult: float = logic.eternal_multiplier(state)
+	var ecard := UiKit.make_panel(UiKit.card_hi_box(Color(C_VIOLET, 0.48), 24, 18) if e_can else UiKit.card_box(24, 18))
+	var erow := UiKit.make_row(18)
+	erow.alignment = BoxContainer.ALIGNMENT_CENTER
+	ecard.add_child(erow)
+	var ebadge := UiKit.make_badge("core", C_VIOLET if not e_maxed else C_GREEN, 84.0)
+	ebadge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	erow.add_child(ebadge)
+	var einfo := UiKit.make_col(5)
+	einfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	einfo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	erow.add_child(einfo)
+	var ehead := UiKit.make_row(10)
+	einfo.add_child(ehead)
+	var ename := UiKit.make_label("Noyau primordial", 38, C_TEXT, "bold")
+	ename.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ehead.add_child(ename)
+	ehead.add_child(UiKit.make_pill("Niv. %d" % e_lvl, C_VIOLET if not e_maxed else C_GREEN, 26))
+	einfo.add_child(UiKit.make_label("Rendement éclats, Savoir et Noyaux : ×%s" % GameData.format_decimal(e_mult, 2), 30, C_VIOLET.lightened(0.28), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	einfo.add_child(UiKit.make_label("Chaque niveau suivant ajoute 8 %. Le puits absorbe tes Noyaux et ton Savoir en excès.", 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var eaction := UiKit.make_col(6)
+	eaction.custom_minimum_size.x = 236.0
+	eaction.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	erow.add_child(eaction)
+	if e_maxed:
+		var ep := UiKit.make_pill("Niveau max", C_GREEN, 26)
+		ep.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		eaction.add_child(ep)
+	else:
+		eaction.add_child(_cost_row("core", GameData.format_number(int(e_info.cores)), C_VIOLET, int(state.cores) >= int(e_info.cores)))
+		eaction.add_child(_cost_row("book", GameData.format_number(int(e_info.research)), C_TEAL, int(state.research) >= int(e_info.research)))
+		var ebtn := UiKit.make_button("Fondre", "primary" if e_can else "secondary", 236.0, 32, UiKit.TOUCH_MIN)
+		ebtn.accessibility_name = "Forge primordiale"
+		ebtn.disabled = not e_can
+		if on_eternal.is_valid():
+			ebtn.pressed.connect(on_eternal)
+		eaction.add_child(ebtn)
+	v.add_child(ecard)
+	v.add_child(_tip_card("core", "Les Noyaux et le Savoir sans emploi se transforment ici en bonus permanent. Les Défis de rendement (onglet Défis) en rapportent à chaque palier.", C_VIOLET))
+	v.add_child(_tip_card("moon", "Défis de rendement : Moisson de l'ère (éclats gagnés dans l'ère) puis Cadence hors-ligne (éclats/s automatiques), en paliers répétables, toujours plus exigeants.", C_TEAL))
+
+
+static func _append_rendement_section(v: VBoxContainer, state: Dictionary, on_claim_challenge: Callable) -> void:
+	var logic = Game.logic
+	var ch: Dictionary = logic.challenge_info(state)
+	v.add_child(_section_title("DÉFIS DE RENDEMENT", C_GOLD_SOFT))
+	v.add_child(UiKit.make_label("Des paliers répétables, toujours plus exigeants, qui rapportent des Noyaux et du Savoir pour la Forge primordiale.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	if bool(ch.locked):
+		_append_locked_card(v, "Défis verrouillés", "Grave le sceau de l'Éveil de la Faille pour ouvrir la Faille Primordiale et les défis de rendement.")
+		v.add_child(_tip_card("moon", "Les défis alternent Moisson de l'ère (éclats gagnés dans l'ère) et Cadence hors-ligne (éclats/s automatiques).", C_TEAL))
+		return
+	var ch_col := Color(String(ch.color))
+	var ch_can := bool(ch.claimable)
+	var ch_max := bool(ch.maxed)
+	var ch_tier := int(ch.tier)
+	var ch_card := UiKit.make_panel(UiKit.card_hi_box(Color(ch_col, 0.5), 24, 18) if ch_can else UiKit.card_box(24, 18))
+	var ch_row := UiKit.make_row(18)
+	ch_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	ch_card.add_child(ch_row)
+	var ch_badge := UiKit.make_badge(String(ch.icon), ch_col if not ch_max else C_GREEN, 82.0)
+	ch_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ch_row.add_child(ch_badge)
+	var ch_info := UiKit.make_col(5)
+	ch_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ch_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ch_row.add_child(ch_info)
+	var ch_head := UiKit.make_row(10)
+	ch_info.add_child(ch_head)
+	var ch_name := UiKit.make_label(String(ch.title), 38, C_TEXT, "bold")
+	ch_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ch_head.add_child(ch_name)
+	ch_head.add_child(UiKit.make_pill("Palier %d" % (ch_tier + 1), ch_col if not ch_max else C_GREEN, 26))
+	ch_info.add_child(UiKit.make_label(String(ch.desc), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var ch_prow := UiKit.make_row(12)
+	ch_info.add_child(ch_prow)
+	var ch_bar := UiKit.make_bar(float(ch.ratio), 1.0, ch_col, 16.0)
+	ch_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ch_prow.add_child(ch_bar)
+	var ch_prog := UiKit.make_label("%s / %s" % [GameData.format_number(int(ch.value)), GameData.format_number(int(ch.target))], 27, ch_col.lightened(0.25), "num")
+	ch_prog.size_flags_horizontal = Control.SIZE_SHRINK_END
+	ch_prow.add_child(ch_prog)
+	var ch_action := UiKit.make_col(6)
+	ch_action.custom_minimum_size.x = 224.0
+	ch_action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ch_row.add_child(ch_action)
+	ch_action.add_child(UiKit.make_label("+%s noyaux" % GameData.format_number(int(ch.cores)), 26, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_CENTER))
+	ch_action.add_child(UiKit.make_label("+%s savoir" % GameData.format_number(int(ch.research)), 25, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_CENTER))
+	var ch_btn := UiKit.make_button("Réclamer" if ch_can else ("Terminé" if ch_max else "En cours"), "primary" if ch_can else "secondary", 224.0, 32, UiKit.TOUCH_MIN)
+	ch_btn.accessibility_name = "Défi de rendement"
+	ch_btn.disabled = not ch_can
+	if on_claim_challenge.is_valid():
+		ch_btn.pressed.connect(on_claim_challenge)
+	ch_action.add_child(ch_btn)
+	v.add_child(ch_card)
+	if ch_max:
+		v.add_child(UiKit.make_label("Tous les paliers de rendement sont terminés. Chapeau !", 27, C_GREEN, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	else:
+		var ch_next: Dictionary = logic.challenge_info(state, ch_tier + 1)
+		v.add_child(UiKit.make_label("Palier suivant : %s  •  %s" % [String(ch_next.title), String(ch_next.desc)], 27, C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 
 
 # ---------------------------------------------------------------------------

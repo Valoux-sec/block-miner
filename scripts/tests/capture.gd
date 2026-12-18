@@ -77,6 +77,8 @@ func _make_state() -> Dictionary:
 	st.stardust = 12
 	st.research = 1280
 	st.cores = 24
+	st.eternal_level = 3
+	st.challenge_tier = 2
 	st.current_biome = 0
 	st.current_depth = 1
 	st.biomes_unlocked = [true, true, true, true, true, false]
@@ -99,7 +101,7 @@ func _make_state() -> Dictionary:
 	}
 	st.seals = {
 		"voie_destruction": 2, "voie_extraction": 1, "voie_automatisation": 1,
-		"memoire_empire": 2, "cartographie": 1,
+		"memoire_empire": 2, "cartographie": 1, "eveil_faille": 1,
 	}
 	st.relics = {"plume": 2, "graine": 1, "boussole": 1, "comete": 0, "oeil": 0, "primordial": 0}
 	st.constellations = {"clarte": 2, "puissance": 1, "heritage": 0, "maree": 1, "etoile": 0, "ruee": 0}
@@ -217,6 +219,15 @@ func _run() -> void:
 	_clear_toasts()
 	await _snap("06_empire_techs_energie.png")
 
+	Game.state.research = 2200
+	Game.state.cores = 260
+	main._on_switch_empire_subtab("eternity")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("05b_empire_eternite.png")
+	Game.state.research = 1280
+	Game.state.cores = 24
+
 	# 4. Reliques : reliques puis collection.
 	main.show_tab("relics")
 	await get_tree().create_timer(0.2).timeout
@@ -250,10 +261,15 @@ func _run() -> void:
 	await _snap("15_stars_sceaux_bas.png")
 
 	# 6. Défis : rituel, quêtes, chroniques, exploits.
+	Game.state.run_shards_earned = 13000000
 	main.show_tab("quests")
 	await get_tree().create_timer(0.2).timeout
 	_clear_toasts()
 	await _snap("16_quests.png")
+	await _scroll_to_text(main.panels_root, "DÉFIS DE RENDEMENT")
+	_clear_toasts()
+	await _snap("16b_quests_rendement.png")
+	Game.state.run_shards_earned = 980000
 	await _scroll_to_text(main.panels_root, "CHRONIQUES DE L'EMPIRE")
 	_clear_toasts()
 	await _snap("17_quests_chroniques.png")

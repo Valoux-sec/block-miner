@@ -50,6 +50,8 @@ func new_state(now: float = 0.0, today: String = "", yesterday: String = "") -> 
 		"empire_scale": 1.0,
 		"techs": {},
 		"seals": {},
+		"eternal_level": 0,
+		"challenge_tier": 0,
 		"relics": {},
 		"constellations": {"clarte": 0, "puissance": 0, "heritage": 0, "maree": 0, "etoile": 0, "ruee": 0},
 		"collection": {},
@@ -211,6 +213,10 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 		var lvl := clampi(int(raw_techs.get(def.id, 0)), 0, int(def.max_level))
 		if lvl > 0:
 			s.techs[String(def.id)] = lvl
+
+	# Éternité : absents des anciennes sauvegardes, ils démarrent à zéro.
+	s.eternal_level = clampi(int(raw.get("eternal_level", 0)), 0, GameData.ETERNAL_MAX_LEVEL)
+	s.challenge_tier = clampi(int(raw.get("challenge_tier", 0)), 0, GameData.CHALLENGE_MAX_TIER)
 
 	var raw_relics: Dictionary = raw.get("relics", {}) if raw.get("relics", {}) is Dictionary else {}
 	s.relics = {}
@@ -562,6 +568,122 @@ func seals_owned_total(state: Dictionary) -> int:
 	return n
 
 
+# ---------------------------------------------------------------------------
+# Éternité : Forge primordiale et défis de rendement
+# ---------------------------------------------------------------------------
+
+func _capped_value(raw: float, rounded: bool = false) -> int:
+	if not is_finite(raw) or raw >= float(GameData.MAX_ECONOMY_VALUE):
+		return int(GameData.MAX_ECONOMY_VALUE)
+	return maxi(1, int(round(raw)) if rounded else int(ceil(raw)))
+
+
+func eternal_unlocked(state: Dictionary) -> bool:
+	## La Forge primordiale et les défis de rendement s'ouvrent avec la Faille Primordiale.
+	return seal_level(state, "eveil_faille") > 0
+
+
+func eternal_level(state: Dictionary) -> int:
+	return clampi(int(state.get("eternal_level", 0)), 0, GameData.ETERNAL_MAX_LEVEL)
+
+
+func eternal_multiplier(state: Dictionary) -> float:
+	return 1.0 + float(GameData.ETERNAL_BONUS_PER_LEVEL) * float(eternal_level(state))
+
+
+func eternal_cost_info(state: Dictionary) -> Dictionary:
+	var lvl := eternal_level(state)
+	if lvl >= GameData.ETERNAL_MAX_LEVEL:
+		return {"level": lvl, "next_level": lvl, "cores": 0, "research": 0, "maxed": true}
+	var factor := pow(float(GameData.ETERNAL_COST_GROWTH), float(lvl))
+	return {
+		"level": lvl, "next_level": lvl + 1,
+		"cores": _capped_value(float(GameData.ETERNAL_BASE_CORES) * factor, true),
+		"research": _capped_value(float(GameData.ETERNAL_BASE_RESEARCH) * factor, true),
+		"maxed": false,
+	}
+
+
+func can_buy_eternal(state: Dictionary) -> bool:
+	if not eternal_unlocked(state):
+		return false
+	var info := eternal_cost_info(state)
+	if bool(info.maxed):
+		return false
+	return int(state.get("cores", 0)) >= int(info.cores) and int(state.get("research", 0)) >= int(info.research)
+
+
+func buy_eternal(state: Dictionary) -> bool:
+	if not can_buy_eternal(state):
+		return false
+	var info := eternal_cost_info(state)
+	state.cores = int(state.cores) - int(info.cores)
+	state.research = int(state.research) - int(info.research)
+	state.eternal_level = int(info.next_level)
+	return true
+
+
+func challenge_tier(state: Dictionary) -> int:
+	return clampi(int(state.get("challenge_tier", 0)), 0, GameData.CHALLENGE_MAX_TIER)
+
+
+func challenges_unlocked(state: Dictionary) -> bool:
+	## Les défis de rendement s'ouvrent avec la Faille Primordiale : ils visent la fin de partie.
+	return eternal_unlocked(state)
+
+
+func challenge_info(state: Dictionary, tier_idx: int = -1) -> Dictionary:
+	var t := challenge_tier(state)
+	var maxed := false
+	if tier_idx >= 0:
+		t = clampi(tier_idx, 0, GameData.CHALLENGE_MAX_TIER)
+	else:
+		maxed = t >= GameData.CHALLENGE_MAX_TIER
+	var moisson := (t % 2) == 0
+	var k := int(t / 2)
+	var growth := pow(float(GameData.CHALLENGE_TARGET_GROWTH), float(k))
+	var def: Dictionary = GameData.CHALLENGE_KINDS[0 if moisson else 1]
+	var target_raw := 0.0
+	var current := 0.0
+	if moisson:
+		target_raw = float(GameData.CHALLENGE_SHARD_BASE) * growth
+		current = float(maxi(0, int(state.get("run_shards_earned", 0))))
+	else:
+		target_raw = float(GameData.CHALLENGE_RATE_BASE) * growth
+		current = offline_sps(state)
+	var target := _capped_value(target_raw)
+	var ratio := clampf(current / float(target), 0.0, 1.0)
+	var value := mini(target, maxi(0, int(floor(minf(current, float(target))))))
+	var reward_growth := pow(float(GameData.CHALLENGE_REWARD_GROWTH), float(t))
+	var locked := not challenges_unlocked(state)
+	return {
+		"tier": t, "kind": String(def.id), "title": String(def.title),
+		"desc": String(def.desc) % GameData.format_number(target),
+		"icon": String(def.icon), "color": String(def.color),
+		"target": target, "value": value, "ratio": ratio, "locked": locked,
+		"claimable": not locked and not maxed and current >= float(target), "maxed": maxed,
+		"cores": _capped_value(float(GameData.CHALLENGE_REWARD_CORES) * reward_growth),
+		"research": _capped_value(float(GameData.CHALLENGE_REWARD_RESEARCH) * reward_growth),
+	}
+
+
+func is_challenge_claimable(state: Dictionary) -> bool:
+	return bool(challenge_info(state).get("claimable", false))
+
+
+func claim_challenge(state: Dictionary) -> Dictionary:
+	var info := challenge_info(state)
+	if bool(info.get("locked", false)) or bool(info.get("maxed", false)) or not bool(info.get("claimable", false)):
+		return {"ok": false}
+	var tier := int(info.tier)
+	var cores := int(info.cores)
+	var research := int(info.research)
+	_add_cores(state, cores)
+	_add_research(state, research)
+	state.challenge_tier = mini(GameData.CHALLENGE_MAX_TIER, tier + 1)
+	return {"ok": true, "tier": tier, "cores": cores, "research": research}
+
+
 func techs_total(state: Dictionary) -> int:
 	var n := 0
 	for def in GameData.TECHS:
@@ -708,7 +830,7 @@ func shards_multiplier(state: Dictionary) -> float:
 	var seal := 1.0 + 0.20 * float(seal_level(state, "voie_extraction"))
 	var deep := 1.0 + 0.10 * float(tech_level(state, "profondeur")) if int(state.get("current_depth", 0)) >= 1 else 1.0
 	var fusion := 1.10 if tech_level(state, "singularite") > 0 else 1.0
-	return fortune * plume * clarte * triage * seal * deep * fusion
+	return fortune * plume * clarte * triage * seal * deep * fusion * eternal_multiplier(state)
 
 
 func golden_chance(state: Dictionary) -> float:
@@ -961,6 +1083,7 @@ func refinery_cps(state: Dictionary) -> float:
 		return 0.0
 	var mult := 1.0 + 0.20 * float(tech_level(state, "recyclage"))
 	mult *= 1.0 + 0.20 * float(seal_level(state, "memoire_empire"))
+	mult *= eternal_multiplier(state)
 	return lvl * float(GameData.REFINERY_RATE) * mult * machine_power_multiplier(state)
 
 
@@ -970,12 +1093,14 @@ func drone_rps(state: Dictionary) -> float:
 		return 0.0
 	var mult := 1.0 + 0.15 * float(tech_level(state, "essaim"))
 	mult *= 1.0 + 0.20 * float(seal_level(state, "memoire_empire"))
+	mult *= eternal_multiplier(state)
 	return lvl * float(GameData.DRONE_RATE) * mult * machine_power_multiplier(state)
 
 
 func research_break_gain(state: Dictionary, biome_idx: int, depth_idx: int) -> int:
 	var base := 1 + (1 if depth_idx >= 2 else 0) + (1 if biome_idx >= 4 else 0)
 	var mult := 1.0 + 0.20 * float(seal_level(state, "memoire_empire"))
+	mult *= eternal_multiplier(state)
 	return maxi(1, int(round(float(base) * mult)))
 
 
@@ -2123,6 +2248,8 @@ func claimable_milestones(state: Dictionary) -> int:
 
 func has_any_claim(state: Dictionary, today: String, yesterday: String) -> bool:
 	if blessing_preview(state, today, yesterday).claimable:
+		return true
+	if is_challenge_claimable(state):
 		return true
 	var ids: Array = state.quests.get("ids", [])
 	for i in ids.size():
