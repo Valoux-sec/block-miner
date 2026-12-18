@@ -34,6 +34,8 @@ var _block_biome := -1
 var _block_kind := ""
 var _block_cycle := -1
 var _block_name := ""
+var _block_sig := ""
+var _last_event_id := ""
 var _hp_shown := 1.0
 var _swing_t := 1.0
 var _swing_duration := 0.22
@@ -67,6 +69,7 @@ var _sb_banner: StyleBoxFlat
 var _sb_chip: StyleBoxFlat
 var _sb_tut: StyleBoxFlat
 var _sb_tut_icon: StyleBoxFlat
+var _sb_event: StyleBoxFlat
 
 # Caches de disposition et de palette.
 var _palette_biome := -1
@@ -213,6 +216,11 @@ func _make_styleboxes() -> void:
 	_sb_tut_icon.set_corner_radius_all(24)
 	_sb_tut_icon.set_border_width_all(2)
 	_sb_tut_icon.border_color = Color(1.0, 0.89, 0.6, 0.55)
+	_sb_event = StyleBoxFlat.new()
+	_sb_event.bg_color = Color(0.035, 0.06, 0.13, 0.90)
+	_sb_event.set_corner_radius_all(24)
+	_sb_event.set_border_width_all(2)
+	_sb_event.border_color = Color(1, 1, 1, 0.25)
 
 
 # ---------------------------------------------------------------------------
@@ -342,12 +350,14 @@ func _sync_block() -> void:
 	var bkind := String(b.kind)
 	var bcycle := int(b.cycle)
 	var bname := String(b.get("name", ""))
-	if bid != _block_biome or bkind != _block_kind or bcycle != _block_cycle or bname != _block_name:
+	var sig := "%d|%s|%d|%s|%d|%d|%s|%s" % [bid, bkind, bcycle, bname, int(b.get("depth", 0)), int(b.get("phase", 0)), str(bool(b.get("legendary", false))), String(b.get("ore_id", ""))]
+	if sig != _block_sig:
 		var first := _block_biome < 0
 		_block_biome = bid
 		_block_kind = bkind
 		_block_cycle = bcycle
 		_block_name = bname
+		_block_sig = sig
 		block_view.set_block(bid, bkind, bcycle)
 		_hp_shown = clampf(float(b.hp) / maxf(1.0, float(b.max_hp)), 0.0, 1.0)
 		_redraw_all()
@@ -357,7 +367,14 @@ func _sync_block() -> void:
 			fx.ring(c, pal.primary, 280.0, 0.4, 8.0)
 			fx.spark_burst(c, pal.primary, 12, 0.55)
 			if bkind == "boss":
-				show_banner("GARDIEN ÉVEILLÉ", String(b.name), pal.secondary, 2.1)
+				if bool(b.get("legendary", false)):
+					show_banner("GARDIEN LÉGENDAIRE", String(b.name), Color("#FFE6A8"), 2.4)
+				else:
+					show_banner("GARDIEN ÉVEILLÉ", String(b.name), pal.secondary, 2.1)
+			elif bkind == "vein":
+				show_banner("GRANDE VEINE", String(b.name), pal.secondary, 1.9)
+			elif bkind == "ore":
+				show_banner("MINERAI RARE", String(b.name), pal.secondary, 1.7)
 
 
 func _sync_static_state() -> void:
@@ -369,10 +386,11 @@ func _sync_static_state() -> void:
 	if fever_now != _static_fever:
 		_static_fever = fever_now
 		_redraw_static_fg()
-	var sent_active: bool = logic.sentinel_active(game_state)
+	var sent_active: bool = logic.automation_active(game_state)
+	var auto_levels: int = logic.upgrade_level(game_state, "sentinel") + logic.machines_total(game_state)
 	var skey := Vector3i(
 		1 if sent_active else 0,
-		logic.upgrade_level(game_state, "sentinel") if sent_active else 0,
+		auto_levels if sent_active else 0,
 		int(round(logic.offline_sps(game_state))) if sent_active else 0
 	)
 	if skey != _sent_static_key:
@@ -641,7 +659,16 @@ func _play_break(ev: Dictionary, origin: Vector2) -> void:
 	if is_boss:
 		fx.flash(b_secondary, 0.52, 0.38)
 		_shake_power = maxf(_shake_power, 28.0)
-		show_banner("GARDIEN VAINCU", String(ev.get("block_name", "")), b_secondary, 2.0)
+		if bool(ev.get("legendary", false)):
+			show_banner("LÉGENDE TERRASSÉE", String(ev.get("block_name", "")), Color("#FFE6A8"), 2.4)
+		else:
+			show_banner("GARDIEN VAINCU", String(ev.get("block_name", "")), b_secondary, 2.0)
+	elif kind == "vein":
+		fx.flash(Color("#FFD36A"), 0.3, 0.24)
+		_shake_power = maxf(_shake_power, 12.0)
+	elif kind == "ore":
+		fx.flash(Color("#FFB86B"), 0.22, 0.20)
+		_shake_power = maxf(_shake_power, 9.0)
 	elif is_golden:
 		fx.flash(Color("#FFD36A"), 0.32, 0.26)
 		_shake_power = maxf(_shake_power, 14.0)
@@ -650,9 +677,25 @@ func _play_break(ev: Dictionary, origin: Vector2) -> void:
 
 	var shards_gained := int(ev.get("shards_gained", 0))
 	var crystal_gained := int(ev.get("crystals_gained", 0))
+	var cores_gained := int(ev.get("cores_gained", 0))
+	var research_gained := int(ev.get("research_gained", 0))
 	fx.floating_text(origin + Vector2(0, -86), "+" + GameData.format_number(shards_gained) + " éclats", b_secondary.lightened(0.28), 66 if is_boss else 58, true, 142.0)
 	if crystal_gained > 0:
 		fx.floating_text(origin + Vector2(0, -20), "+" + str(crystal_gained) + (" cristal" if crystal_gained == 1 else " cristaux"), Color("#D4C6FF"), 46, false, 118.0)
+	if cores_gained > 0:
+		fx.floating_text(origin + Vector2(120, -150), "+" + str(cores_gained) + (" noyau" if cores_gained == 1 else " noyaux"), Color("#C5B4FF"), 42, false, 108.0)
+	if research_gained > 0:
+		fx.floating_text(origin + Vector2(-120, -150), "+" + str(research_gained) + " savoir", Color("#8AF0FF"), 40, false, 104.0)
+	var disc = ev.get("discovery", {})
+	if disc is Dictionary and not disc.is_empty():
+		var dcol := Color("#FFE6A8") if bool(disc.get("rare", false)) else Color("#8AF0FF")
+		var label := "MINERAI RARE DÉCOUVERT" if bool(disc.get("rare", false)) else "NOUVELLE DÉCOUVERTE"
+		show_banner(label, String(disc.get("name", "")), dcol, 2.2)
+		if bool(disc.get("completed_depth", false)):
+			queue_banner("COLLECTION COMPLÈTE", String(disc.get("depth_name", "Profondeur")), Color("#71F5B4"), 2.0)
+	if String(ev.get("event_started", "")) != "":
+		var edef := GameData.event_def(String(ev.event_started))
+		show_banner("ÉVÉNEMENT MINIER", String(edef.get("name", "")), Color(String(edef.get("color", "#5FF3E0"))), 1.8)
 	if String(ev.get("relic_drop", "")) != "":
 		var relic_def: Dictionary = GameData.relic(String(ev.relic_drop))
 		var relic_name := String(relic_def.get("name", "Relique"))
@@ -758,18 +801,52 @@ func _paint_static_bg(ci: CanvasItem) -> void:
 	var is_boss := kind == "boss"
 	var is_golden := kind == "golden"
 
-	# Nom du filon et étiquette.
+	# Nom du filon et étiquette (type, profondeur, phase, légendaire).
+	var depth_idx := int(block.get("depth", 0))
+	var dep := GameData.depth_def(int(block.biome), depth_idx)
+	var legendary := bool(block.get("legendary", false))
 	var title_col := Color("#F7F4EC")
 	if is_boss:
-		title_col = pal.secondary.lightened(0.25)
+		title_col = Color("#FFE6A8") if legendary else pal.secondary.lightened(0.25)
 	elif is_golden:
 		title_col = Color("#FFE08F")
+	elif kind == "vein":
+		title_col = Color("#FFD36A")
+	elif kind == "ore":
+		title_col = Color("#FFB86B")
 	_draw_text_center(ci, FONT_BOLD, String(block.name), w * 0.5, c.y - 252.0, 48, title_col, 12, Color(0.02, 0.04, 0.1, 0.9))
-	if is_boss or is_golden:
-		var chip_text := "GARDIEN" if is_boss else "FILON DORÉ"
-		var chip_col := Color("#FF8E9A") if is_boss else Color("#FFD36A")
-		var chip_font_size := 28
-		var chip_w := chip_text.length() * 17.0 + 48.0
+	var chip_text := ""
+	var chip_col: Color = pal.primary
+	if is_boss:
+		var phases := maxi(1, int(block.get("phases", 1)))
+		var phase := clampi(int(block.get("phase", 0)), 0, phases - 1)
+		if legendary:
+			chip_col = Color("#FFE6A8")
+			chip_text = "GARDIEN LÉGENDAIRE"
+			if phases > 1:
+				chip_text += " · PHASE %d/%d" % [phase + 1, phases]
+		else:
+			chip_col = Color("#FF8E9A")
+			chip_text = "GARDIEN" if phases <= 1 else "GARDIEN · PHASE %d/%d" % [phase + 1, phases]
+	elif kind == "vein":
+		chip_col = Color("#FFD36A")
+		chip_text = "GRANDE VEINE"
+	elif kind == "ore":
+		chip_col = Color("#FFB86B")
+		chip_text = "MINERAI RARE"
+	elif is_golden:
+		chip_col = Color("#FFD36A")
+		chip_text = "FILON DORÉ"
+	if depth_idx > 0:
+		var dp := "PROFONDEUR %d · %s" % [depth_idx, String(dep.short).to_upper()]
+		if chip_text == "":
+			chip_text = dp
+			chip_col = pal.primary
+		elif not is_boss:
+			chip_text += " · " + dp
+	if chip_text != "":
+		var chip_font_size := 26 if chip_text.length() > 24 else 28
+		var chip_w: float = minf(w - 48.0, float(chip_text.length()) * (float(chip_font_size) * 0.62) + 48.0)
 		var chip_rect := Rect2(w * 0.5 - chip_w * 0.5, c.y - 328.0, chip_w, 46.0)
 		_sb_chip.bg_color = Color(chip_col, 0.16)
 		_sb_chip.border_color = Color(chip_col, 0.6)
@@ -830,17 +907,23 @@ func _paint_static_fg(ci: CanvasItem) -> void:
 		_draw_text_left(ci, FONT_NUM, _pct_txt, gx + gw - _pct_w, cy + 43.0, 34, pal.primary.lightened(0.2))
 		_draw_text_left(ci, FONT_SEMI, "Remplis la jauge en frappant", gx, cy + 118.0, 28, Color(0.68, 0.75, 0.88))
 
-	# Carte Sentinelle : textes fixes (l'orbe et l'anneau de progression sont animés).
+	# Carte Sentinelle / Empire : textes fixes (l'orbe et l'anneau sont animés).
 	var sr := _sentinel_rect()
 	var sent_active: bool = logic.sentinel_active(game_state)
+	var auto_active: bool = logic.automation_active(game_state)
 	var scol := _tier_color("sentinel")
 	var stx := sr.position.x + 118.0
 	var sty := sr.position.y
+	var cap_h: int = maxi(1, int(round(float(logic.offline_cap_seconds(game_state)) / 3600.0)))
 	if sent_active:
 		var sent_lvl: int = logic.upgrade_level(game_state, "sentinel")
 		var off_key := int(round(logic.offline_sps(game_state)))
 		_draw_text_left(ci, FONT_BOLD, "SENTINELLE  •  Niv. %d" % sent_lvl, stx, sty + 43.0, 29, scol.lightened(0.26))
-		_draw_text_left(ci, FONT_SEMI, "%s éclats/s  •  hors-ligne 8 h" % GameData.format_number(off_key), stx, sty + 82.0, 28, Color(0.68, 0.76, 0.9))
+		_draw_text_left(ci, FONT_SEMI, "%s éclats/s  •  hors-ligne %d h" % [GameData.format_number(off_key), cap_h], stx, sty + 82.0, 28, Color(0.68, 0.76, 0.9))
+	elif auto_active:
+		var off_key := int(round(logic.offline_sps(game_state)))
+		_draw_text_left(ci, FONT_BOLD, "EMPIRE MINIER  •  %d instal." % logic.machines_total(game_state), stx, sty + 43.0, 29, Color("#C5B4FF"))
+		_draw_text_left(ci, FONT_SEMI, "%s éclats/s  •  hors-ligne %d h" % [GameData.format_number(off_key), cap_h], stx, sty + 82.0, 28, Color(0.68, 0.76, 0.9))
 	else:
 		_draw_text_left(ci, FONT_BOLD, "SENTINELLE", stx, sty + 43.0, 29, Color(0.78, 0.83, 0.94))
 		_draw_text_left(ci, FONT_SEMI, "Recrute une gardienne dans la Forge", stx, sty + 82.0, 28, Color(0.64, 0.72, 0.87))
@@ -881,6 +964,21 @@ func _paint_dynamic(ci: CanvasItem) -> void:
 		ci.draw_line(Vector2(x0, y1), Vector2(x0 + arm, y1), frame_col, 6.0, true)
 		ci.draw_line(Vector2(x1, y1 - arm), Vector2(x1, y1), frame_col, 6.0, true)
 		ci.draw_line(Vector2(x1, y1), Vector2(x1 - arm, y1), frame_col, 6.0, true)
+
+	# Pastille d'événement minier en cours.
+	var ev_now: Dictionary = logic.active_event(game_state, current_time)
+	if not ev_now.is_empty():
+		var ev_col := Color(String(ev_now.get("color", "#5FF3E0")))
+		var ev_txt := "%s  ·  %ds" % [String(ev_now.get("name", "Événement")), int(ceil(float(ev_now.get("time_left", 0.0))))]
+		var ev_w := minf(w - 40.0, float(ev_txt.length()) * 17.5 + 66.0)
+		var ev_y := hud_height + (162.0 if (_banner_t > 0.0 and _banner_title != "") else 20.0)
+		var ev_rect := Rect2((w - ev_w) * 0.5, ev_y, ev_w, 54.0)
+		_sb_event.bg_color = Color(0.03, 0.055, 0.12, 0.92)
+		_sb_event.border_color = Color(ev_col, 0.64)
+		ci.draw_style_box(_sb_event, ev_rect)
+		var ev_pulse := 0.55 + 0.45 * sin(current_time * 5.0)
+		ci.draw_circle(Vector2(ev_rect.position.x + 28.0, ev_rect.position.y + 27.0), 7.0 + 2.0 * ev_pulse, Color(ev_col, 0.85))
+		_draw_text_left(ci, FONT_BOLD, ev_txt, ev_rect.position.x + 46.0, ev_rect.position.y + 36.0, 27, ev_col.lightened(0.26), ev_w - 58.0)
 
 	# Bannière événementielle.
 	if _banner_t > 0.0 and _banner_title != "":

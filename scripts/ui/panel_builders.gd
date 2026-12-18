@@ -86,6 +86,20 @@ static func _cost_row(icon_name: String, amount_text: String, color: Color, affo
 	return row
 
 
+static func _subtab_row(options: Array, active: String, on_switch: Callable) -> HBoxContainer:
+	var row := UiKit.make_row(10)
+	for opt in options:
+		var oid := String(opt[0])
+		var label := String(opt[1])
+		var b := UiKit.make_button(label, "primary" if oid == active else "secondary", 0.0, 32, UiKit.TOUCH_MIN)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.accessibility_name = label
+		if on_switch.is_valid():
+			b.pressed.connect(on_switch.bind(oid))
+		row.add_child(b)
+	return row
+
+
 # ---------------------------------------------------------------------------
 # FORGE
 # ---------------------------------------------------------------------------
@@ -216,11 +230,15 @@ static func _upgrade_preview(state: Dictionary, id: String) -> String:
 # RELIQUES
 # ---------------------------------------------------------------------------
 
-static func build_relics(state: Dictionary, on_refine: Callable) -> Control:
+static func build_relics(state: Dictionary, on_refine: Callable, on_switch: Callable = Callable(), subtab: String = "relics") -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("TRÉSORS DES GARDIENS", "Reliques", "Chaque gardien veille sur une relique. Affine-les avec des cristaux pour renforcer tous tes gains.", C_VIOLET)
 	var scroll: ScrollContainer = parts[0]
 	var v: VBoxContainer = parts[1]
+	v.add_child(_subtab_row([["relics", "Reliques"], ["collection", "Collection"]], subtab, on_switch))
+	if subtab == "collection":
+		v.add_child(_build_collection(state))
+		return scroll
 
 	var owned: int = logic.relics_owned(state)
 	var summary := UiKit.make_panel(UiKit.card_box(24, 20))
@@ -314,17 +332,235 @@ static func build_relics(state: Dictionary, on_refine: Callable) -> Control:
 
 
 # ---------------------------------------------------------------------------
+# CODEX / COLLECTION
+# ---------------------------------------------------------------------------
+
+static func _build_collection(state: Dictionary) -> VBoxContainer:
+	var logic = Game.logic
+	var v := UiKit.make_col(16)
+	var found: int = logic.collection_count(state)
+	var total: int = logic.collection_total()
+	var done: int = logic.collection_completed_count(state)
+	var summary := UiKit.make_panel(UiKit.card_box(24, 20))
+	var scol := UiKit.make_col(8)
+	summary.add_child(scol)
+	var head := UiKit.make_row(12)
+	scol.add_child(head)
+	var title := UiKit.make_label("Codex des minerais", 38, C_TEXT, "bold")
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(UiKit.make_pill("%d / %d" % [found, total], C_TEAL, 28))
+	scol.add_child(UiKit.make_bar(float(found), float(maxi(1, total)), C_TEAL, 16.0))
+	scol.add_child(UiKit.make_label("%d minerais découverts  •  %d collections de profondeur complètes  •  %d / %d sanctuaires complets" % [found, done, _completed_biomes(state), GameData.BIOMES.size()], 28, C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	v.add_child(summary)
+	for b in GameData.BIOMES.size():
+		var bdef: Dictionary = GameData.biome(b)
+		var bcol := Color(String(bdef.colors.primary))
+		var unlocked := bool(state.biomes_unlocked[b])
+		var bhead := UiKit.make_row(10)
+		var bl := _section_title(String(bdef.name).to_upper(), bcol.lightened(0.15))
+		bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bhead.add_child(bl)
+		if logic.biome_collection_complete(state, b):
+			bhead.add_child(UiKit.make_pill("Complet", C_GREEN, 26))
+		v.add_child(bhead)
+		if not unlocked:
+			v.add_child(UiKit.make_label("Sanctuaire verrouillé : révèle ses minerais en l'explorant.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			continue
+		for d in GameData.depth_count(b):
+			var dep: Dictionary = GameData.depth_def(b, d)
+			var prog: Dictionary = logic.depth_collection_progress(state, b, d)
+			var d_unlocked: bool = logic.depth_unlocked(state, b, d)
+			var dcard := UiKit.make_panel(UiKit.card_box(22, 14))
+			var dv := UiKit.make_col(8)
+			dcard.add_child(dv)
+			var dhead := UiKit.make_row(10)
+			dv.add_child(dhead)
+			var dn := UiKit.make_label("Profondeur %d · %s" % [d, String(dep.name)], 32, bcol.lightened(0.2) if d_unlocked else C_MUTED, "bold")
+			dn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			dhead.add_child(dn)
+			dhead.add_child(UiKit.make_pill("Complète" if bool(prog.complete) else "%d / %d" % [int(prog.found), int(prog.total)], C_GREEN if bool(prog.complete) else bcol, 26))
+			if not d_unlocked:
+				dv.add_child(UiKit.make_label("Profondeur verrouillée : débloque-la depuis la carte des sanctuaires.", 27, C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			for odef in GameData.ORES:
+				if int(odef.biome) != b or int(odef.depth) != d:
+					continue
+				var oid := String(odef.id)
+				var cnt := int(state.collection.get(oid, 0))
+				var known := cnt > 0
+				var ocol := Color(String(odef.color))
+				var orow := UiKit.make_row(12)
+				orow.alignment = BoxContainer.ALIGNMENT_CENTER
+				var obadge := UiKit.make_badge("crystal" if known else "lock", ocol if known else Color(0.45, 0.52, 0.68), 58.0)
+				obadge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				orow.add_child(obadge)
+				var oinfo := UiKit.make_col(2)
+				oinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				orow.add_child(oinfo)
+				var oname := UiKit.make_label(String(odef.name) if known else "???", 30, ocol.lightened(0.2) if known else C_MUTED, "bold")
+				oinfo.add_child(oname)
+				oinfo.add_child(UiKit.make_label(String(odef.desc) if known else "À découvrir dans cette profondeur.", 26, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+				if bool(odef.rare):
+					orow.add_child(UiKit.make_pill("RARE", C_GOLD, 24))
+				if known:
+					orow.add_child(UiKit.make_label("×%s" % GameData.format_number(cnt), 28, C_MUTED, "num"))
+				dv.add_child(orow)
+			v.add_child(dcard)
+	return v
+
+
+static func _completed_biomes(state: Dictionary) -> int:
+	var n := 0
+	for b in GameData.BIOMES.size():
+		if Game.logic.biome_collection_complete(state, b):
+			n += 1
+	return n
+
+
+# ---------------------------------------------------------------------------
+# EMPIRE MINIER
+# ---------------------------------------------------------------------------
+
+static func _machine_preview(state: Dictionary, id: String) -> String:
+	var logic = Game.logic
+	match id:
+		"drill":
+			return "Dégâts : %s toutes les %s s  •  %s DPS" % [GameData.format_decimal(logic.drill_damage(state), 1), GameData.format_decimal(logic.drill_interval(state), 2), GameData.format_decimal(logic.drill_dps(state), 1)]
+		"extractor":
+			return "%s éclats/s en continu" % GameData.format_decimal(logic.extractor_pps(state), 2)
+		"conveyor":
+			return "+%d %% d'éclats par fracture  •  +%d %% d'extracteur" % [6 * logic.machine_level(state, "conveyor"), 5 * logic.machine_level(state, "conveyor")]
+		"refinery":
+			return "%s noyaux/s, même hors-ligne" % GameData.format_decimal(logic.refinery_cps(state), 3)
+		"drone":
+			return "%s savoir/s en continu" % GameData.format_decimal(logic.drone_rps(state), 2)
+		"reactor":
+			return "Énergie : %s / %s (efficacité %d %%)" % [GameData.format_decimal(logic.power_capacity(state), 1), GameData.format_decimal(logic.power_demand(state), 1), int(round(logic.power_efficiency(state) * 100.0))]
+	return ""
+
+
+static func build_empire(state: Dictionary, subtab: String, on_machine: Callable, on_tech: Callable, on_switch: Callable) -> Control:
+	var logic = Game.logic
+	var parts: Array = _scroll_root("EMPIRE MINIER", "Empire", "Construis, étudie et alimente ton empire : bâtis une machine qui produit même quand tu poses le pic.", C_VIOLET)
+	var scroll: ScrollContainer = parts[0]
+	var v: VBoxContainer = parts[1]
+	var stats := UiKit.make_row(12)
+	stats.add_child(_mini_stat("Savoir", GameData.format_number(int(state.research)), C_TEAL))
+	stats.add_child(_mini_stat("Noyaux", GameData.format_number(int(state.cores)), C_VIOLET))
+	stats.add_child(_mini_stat("Énergie", "%s / %s" % [GameData.format_decimal(logic.power_demand(state), 1), GameData.format_decimal(logic.power_capacity(state), 1)], C_GOLD))
+	v.add_child(stats)
+	var eff := int(round(logic.power_efficiency(state) * 100.0))
+	var eff_col := C_GREEN if eff >= 99 else (C_GOLD if eff >= 70 else C_CORAL)
+	v.add_child(UiKit.make_label("Efficacité des machines : %d %%  •  hors-ligne : %s éclats/s (plafond %d h)" % [eff, GameData.format_decimal(logic.offline_sps(state), 2), int(round(float(logic.offline_cap_seconds(state)) / 3600.0))], 28, eff_col if eff < 99 else C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	v.add_child(_subtab_row([["machines", "Installations"], ["techs", "Technologies"]], subtab, on_switch))
+	if subtab == "machines":
+		v.add_child(_section_title("INSTALLATIONS"))
+		for def in GameData.MACHINES:
+			var id := String(def.id)
+			var col := Color(String(def.color))
+			var lvl: int = logic.machine_level(state, id)
+			var cost: int = logic.machine_cost(state, id)
+			var affordable: bool = int(state.shards) >= cost
+			var card := UiKit.make_panel(UiKit.card_hi_box(Color(col, 0.42), 24, 18) if affordable else UiKit.card_box(24, 18))
+			var row := UiKit.make_row(18)
+			row.alignment = BoxContainer.ALIGNMENT_CENTER
+			card.add_child(row)
+			var badge := UiKit.make_badge(String(def.icon), col, 84.0)
+			badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			row.add_child(badge)
+			var info := UiKit.make_col(4)
+			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			row.add_child(info)
+			var head := UiKit.make_row(10)
+			info.add_child(head)
+			var name_l := UiKit.make_label(String(def.name), 38, C_TEXT, "bold")
+			name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			head.add_child(name_l)
+			head.add_child(UiKit.make_pill("Niv. %d" % lvl, col, 26))
+			info.add_child(UiKit.make_label(String(def.desc), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			info.add_child(UiKit.make_label(_machine_preview(state, id), 28, col.lightened(0.24), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var action := UiKit.make_col(6)
+			action.custom_minimum_size.x = 214.0
+			action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			row.add_child(action)
+			action.add_child(_cost_row("shard", GameData.format_number(cost), C_TEAL, affordable))
+			var btn := UiKit.make_button("Construire", "primary" if affordable else "secondary", 214.0, 32, UiKit.TOUCH_MIN)
+			btn.accessibility_name = String(def.name)
+			btn.disabled = not affordable
+			btn.pressed.connect(on_machine.bind(id))
+			action.add_child(btn)
+			v.add_child(card)
+		v.add_child(_tip_card("bolt", "Chaque installation consomme de l'énergie. Ajoute des centrales ou améliore le réseau pour éviter le ralenti (minimum 35 %).", C_GOLD))
+	else:
+		for branch in GameData.TECH_BRANCHES:
+			var branch_id := String(branch.id)
+			var bcol := Color(String(branch.color))
+			v.add_child(_section_title(String(branch.name).to_upper(), bcol.lightened(0.15)))
+			for def in GameData.TECHS:
+				if String(def.branch) != branch_id:
+					continue
+				var id := String(def.id)
+				var lvl: int = logic.tech_level(state, id)
+				var max_lvl := int(def.max_level)
+				var maxed := lvl >= max_lvl
+				var cost: Dictionary = logic.tech_cost_info(state, id)
+				var can_buy: bool = logic.can_buy_tech(state, id)
+				var lock: String = logic.tech_lock_reason(state, id)
+				var card := UiKit.make_panel(UiKit.card_hi_box(Color(bcol, 0.42), 22, 14) if can_buy else UiKit.card_box(22, 14))
+				var row := UiKit.make_row(16)
+				row.alignment = BoxContainer.ALIGNMENT_CENTER
+				card.add_child(row)
+				var badge := UiKit.make_badge(String(def.icon), bcol if not maxed else C_GREEN, 68.0)
+				badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				row.add_child(badge)
+				var info := UiKit.make_col(3)
+				info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				row.add_child(info)
+				var head := UiKit.make_row(10)
+				info.add_child(head)
+				var name_l := UiKit.make_label(String(def.name), 34, C_TEXT, "bold")
+				name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				head.add_child(name_l)
+				head.add_child(UiKit.make_pill("%d / %d" % [lvl, max_lvl], bcol, 24))
+				info.add_child(UiKit.make_label(String(def.desc), 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+				if lock != "":
+					info.add_child(UiKit.make_label(lock, 26, C_GOLD_SOFT, "semi"))
+				var action := UiKit.make_col(4)
+				action.custom_minimum_size.x = 212.0
+				action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				row.add_child(action)
+				if maxed:
+					var mp := UiKit.make_pill("Niveau max", C_GREEN, 26)
+					mp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+					action.add_child(mp)
+				else:
+					var cost_txt := "%s" % GameData.format_number(int(cost.get("research", 0)))
+					if int(cost.get("cores", 0)) > 0:
+						cost_txt += "  +  %d noyau%s" % [int(cost.cores), "x" if int(cost.cores) > 1 else ""]
+					action.add_child(_cost_row("book", cost_txt, C_TEAL, can_buy))
+					var btn := UiKit.make_button("Étudier", "primary" if can_buy else "secondary", 212.0, 30, UiKit.TOUCH_MIN)
+					btn.accessibility_name = String(def.name)
+					btn.disabled = not can_buy
+					btn.pressed.connect(on_tech.bind(id))
+					action.add_child(btn)
+				v.add_child(card)
+	return scroll
+
+
+# ---------------------------------------------------------------------------
 # CONSTELLATION / RENAISSANCE
 # ---------------------------------------------------------------------------
 
-static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable) -> Control:
+static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable, on_seal: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("BOUCLE ÉTERNELLE", "Constellation", "Renaissance : repars du Sanctuaire de l'Aube avec des bénédictions qui rendent chaque ère plus rapide.", C_GOLD)
 	var scroll: ScrollContainer = parts[0]
 	var v: VBoxContainer = parts[1]
 
 	var run := int(state.run_shards_earned)
-	var threshold := int(GameData.PRESTIGE_THRESHOLD)
+	var threshold: int = logic.prestige_threshold(state)
 	var can_p: bool = logic.can_prestige(state)
 	var reward: int = logic.prestige_reward(state)
 	var card := UiKit.make_panel(UiKit.card_hi_box(Color(C_GOLD, 0.55), 24, 22))
@@ -340,7 +576,7 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 	hinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(hinfo)
 	hinfo.add_child(UiKit.make_label("Renaissance", 42, C_GOLD_SOFT, "bold"))
-	hinfo.add_child(UiKit.make_label("Réinitialise éclats, améliorations et sanctuaires. Tu gardes cristaux, reliques, exploits et poussière stellaire.", 29, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	hinfo.add_child(UiKit.make_label("Réinitialise éclats, améliorations et sanctuaires. Tu gardes cristaux, reliques, exploits et poussière stellaire, ainsi que machines, technologies, noyaux, codex et sceaux.", 29, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 	var bar := UiKit.make_bar(float(mini(run, threshold)), float(threshold), C_GOLD, 20.0)
 	col.add_child(bar)
 	var prow := UiKit.make_row(12)
@@ -407,6 +643,54 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 			action.add_child(b)
 		v.add_child(ccard)
 
+	v.add_child(_section_title("SCEAUX D'ÉTERNITÉ"))
+	v.add_child(UiKit.make_label("Dépense ta poussière stellaire dans des voies permanentes qui changent vraiment ta façon de renaître.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	for def in GameData.SEALS:
+		var sid := String(def.id)
+		var scol := Color(String(def.color))
+		var slvl: int = logic.seal_level(state, sid)
+		var smax := int(def.max_level)
+		var scost: int = logic.seal_cost(state, sid)
+		var s_can: bool = logic.can_buy_seal(state, sid)
+		var s_lock: String = logic.seal_lock_reason(state, sid)
+		var scard := UiKit.make_panel(UiKit.card_hi_box(Color(scol, 0.42), 24, 16) if s_can else UiKit.card_box(24, 16))
+		var srow := UiKit.make_row(18)
+		srow.alignment = BoxContainer.ALIGNMENT_CENTER
+		scard.add_child(srow)
+		var sbadge := UiKit.make_badge(String(def.icon), scol, 78.0)
+		sbadge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		srow.add_child(sbadge)
+		var sinfo := UiKit.make_col(4)
+		sinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sinfo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		srow.add_child(sinfo)
+		var shead := UiKit.make_row(10)
+		sinfo.add_child(shead)
+		var sname := UiKit.make_label(String(def.name), 36, C_TEXT, "bold")
+		sname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		shead.add_child(sname)
+		shead.add_child(UiKit.make_pill(("Niv. %d / %d" % [slvl, smax]) if smax > 1 else ("Gravé" if slvl > 0 else "À graver"), scol, 26))
+		sinfo.add_child(UiKit.make_label(String(def.desc), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+		if s_lock != "":
+			sinfo.add_child(UiKit.make_label(s_lock, 26, C_GOLD_SOFT, "semi"))
+		var saction := UiKit.make_col(6)
+		saction.custom_minimum_size.x = 214.0
+		saction.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		srow.add_child(saction)
+		if scost < 0:
+			var smp := UiKit.make_pill("Sceau complet", C_GREEN, 26)
+			smp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			saction.add_child(smp)
+		else:
+			saction.add_child(_cost_row("star", "%d poussière" % scost, C_GOLD, s_can))
+			var sbtn := UiKit.make_button("Graver", "primary" if s_can else "secondary", 214.0, 32, UiKit.TOUCH_MIN)
+			sbtn.accessibility_name = String(def.name)
+			sbtn.disabled = not s_can
+			if on_seal.is_valid():
+				sbtn.pressed.connect(on_seal.bind(sid))
+			saction.add_child(sbtn)
+		v.add_child(scard)
+
 	v.add_child(_section_title("BILAN DE L'ÈRE"))
 	var stats := UiKit.make_row(14)
 	stats.add_child(_mini_stat("Renaissances", str(int(state.stats.prestiges)), C_GOLD))
@@ -433,7 +717,24 @@ static func _pips_row(cycle_day: int, total: int = 7) -> HBoxContainer:
 	return row
 
 
-static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String) -> Control:
+static func _reward_text(rewards: Dictionary) -> String:
+	var parts: Array = []
+	var cr := int(rewards.get("crystals", 0))
+	if cr > 0:
+		parts.append("+%d cristal%s" % [cr, "s" if cr > 1 else ""])
+	var co := int(rewards.get("cores", 0))
+	if co > 0:
+		parts.append("+%d noyau%s" % [co, "x" if co > 1 else ""])
+	var re := int(rewards.get("research", 0))
+	if re > 0:
+		parts.append("+%d savoir" % re)
+	var st := int(rewards.get("stardust", 0))
+	if st > 0:
+		parts.append("+%d poussière" % st)
+	return " ".join(parts) if not parts.is_empty() else "Récompense"
+
+
+static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("DÉFIS DE L'AUBE", "Défis", "Des objectifs quotidiens, un rituel et des exploits pour transformer chaque session en récompense.", C_TEAL)
 	var scroll: ScrollContainer = parts[0]
@@ -527,6 +828,55 @@ static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_b
 		qaction.add_child(qbtn)
 		v.add_child(qcard)
 
+	# Chroniques de l'empire : objectifs permanents.
+	var m_done := 0
+	for mdef in GameData.MILESTONES:
+		if bool(state.milestones_claimed.get(String(mdef.id), false)):
+			m_done += 1
+	v.add_child(_section_title("CHRONIQUES DE L'EMPIRE  •  %d / %d" % [m_done, GameData.MILESTONES.size()], C_GOLD_SOFT))
+	v.add_child(UiKit.make_label("Des jalons permanents pour toute la vie de l'empire : exploration, technologies, gardiens légendaires et renaissances.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	for def in GameData.MILESTONES:
+		var mid := String(def.id)
+		var mcol := Color(String(def.color))
+		var m_claimed := bool(state.milestones_claimed.get(mid, false))
+		var m_can: bool = logic.is_milestone_claimable(state, def)
+		var m_prog: int = logic.milestone_progress(state, def)
+		var m_target := int(def.target)
+		var mcard := UiKit.make_panel(UiKit.card_hi_box(Color(mcol, 0.46), 20, 14) if m_can else UiKit.box(UiKit.COL_CARD, 24, Color(1, 1, 1, 0.07), 2, 20, 14))
+		var mrow := UiKit.make_row(16)
+		mrow.alignment = BoxContainer.ALIGNMENT_CENTER
+		mcard.add_child(mrow)
+		var mbadge := UiKit.make_badge(String(def.icon), mcol if not m_claimed else Color(0.5, 0.58, 0.72), 68.0)
+		mbadge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		mrow.add_child(mbadge)
+		var minfo := UiKit.make_col(4)
+		minfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		minfo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		mrow.add_child(minfo)
+		var mname := UiKit.make_label(String(def.name), 34, C_TEXT if not m_claimed else C_MUTED, "bold")
+		minfo.add_child(mname)
+		minfo.add_child(UiKit.make_label(String(def.desc), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+		var mprow := UiKit.make_row(10)
+		minfo.add_child(mprow)
+		var mbar := UiKit.make_bar(float(m_prog), float(m_target), mcol if not m_claimed else Color(0.5, 0.58, 0.72), 12.0)
+		mbar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mprow.add_child(mbar)
+		var mprog := UiKit.make_label("%s / %s" % [GameData.format_number(m_prog), GameData.format_number(m_target)], 26, C_MUTED, "num")
+		mprow.add_child(mprog)
+		var maction := UiKit.make_col(4)
+		maction.custom_minimum_size.x = 190.0
+		maction.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		mrow.add_child(maction)
+		var mreward := UiKit.make_label(_reward_text(def.get("reward", {})), 26, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_CENTER)
+		maction.add_child(mreward)
+		var mbtn := UiKit.make_button("Réclamer" if m_can else ("Obtenu" if m_claimed else "À venir"), "primary" if m_can else "secondary", 190.0, 30, UiKit.TOUCH_MIN)
+		mbtn.accessibility_name = String(def.name)
+		mbtn.disabled = not m_can
+		if on_claim_milestone.is_valid():
+			mbtn.pressed.connect(on_claim_milestone.bind(mid))
+		maction.add_child(mbtn)
+		v.add_child(mcard)
+
 	# Exploits.
 	v.add_child(_section_title("EXPLOITS"))
 	for def in GameData.ACHIEVEMENTS:
@@ -565,8 +915,7 @@ static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_b
 		aaction.custom_minimum_size.x = 194.0
 		aaction.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		arow.add_child(aaction)
-		var ac := int(def.crystals)
-		var reward_l := UiKit.make_label("+%d cristal%s" % [ac, "s" if ac > 1 else ""], 28, C_VIOLET.lightened(0.22), "semi", HORIZONTAL_ALIGNMENT_CENTER)
+		var reward_l := UiKit.make_label(_reward_text(def), 26, C_VIOLET.lightened(0.22), "semi", HORIZONTAL_ALIGNMENT_CENTER)
 		aaction.add_child(reward_l)
 		var abtn := UiKit.make_button("Réclamer" if can_claim else ("Obtenu" if claimed else "À venir"), "primary" if can_claim else "secondary", 194.0, 30, UiKit.TOUCH_MIN)
 		abtn.accessibility_name = String(def.name)
@@ -581,18 +930,20 @@ static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_b
 # CARTE DES SANCTUAIRES (contenu de modale)
 # ---------------------------------------------------------------------------
 
-static func make_biome_list(state: Dictionary, on_unlock: Callable, on_travel: Callable) -> VBoxContainer:
+static func make_biome_list(state: Dictionary, on_unlock: Callable, on_travel: Callable, on_unlock_depth: Callable = Callable(), on_travel_depth: Callable = Callable()) -> VBoxContainer:
 	var logic = Game.logic
 	var v := UiKit.make_col(16)
 	for idx in GameData.BIOMES.size():
 		var b: Dictionary = GameData.biome(idx)
 		var raw_colors: Dictionary = b.colors
 		var primary := Color(String(raw_colors.primary))
-		var secondary := Color(String(raw_colors.secondary))
 		var unlocked := bool(state.biomes_unlocked[idx])
-		var current := int(state.current_biome) == idx
+		var cur_depth := int(state.get("current_depth", 0))
+		var current := int(state.current_biome) == idx and cur_depth == 0
 		var cost := int(b.unlock_cost)
-		var affordable := int(state.shards) >= cost
+		var req_seal := String(b.get("requires_seal", ""))
+		var seal_ok: bool = req_seal == "" or logic.seal_level(state, req_seal) > 0
+		var affordable := int(state.shards) >= cost and seal_ok
 		var card := UiKit.make_panel(UiKit.card_hi_box(Color(primary, 0.6), 22, 16) if current else UiKit.card_box(22, 16))
 		var row := UiKit.make_row(18)
 		row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -618,6 +969,8 @@ static func make_biome_list(state: Dictionary, on_unlock: Callable, on_travel: C
 		info.add_child(UiKit.make_label(String(b.subtitle), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 		var stats_txt := "Dureté ×%s  •  Butin ×%s  •  %s" % [GameData.format_decimal(float(b.hp_mult), 1), GameData.format_decimal(float(b.reward_mult), 1), String(b.guardian_name)]
 		info.add_child(UiKit.make_label(stats_txt, 28, primary.lightened(0.2) if unlocked else C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		if not seal_ok:
+			info.add_child(UiKit.make_label("Sceau requis : %s" % String(GameData.seal(req_seal).get("name", req_seal)), 27, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 		var action := UiKit.make_col(6)
 		action.custom_minimum_size.x = 228.0
 		action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -633,11 +986,75 @@ static func make_biome_list(state: Dictionary, on_unlock: Callable, on_travel: C
 			go_btn.pressed.connect(on_travel.bind(idx))
 			action.add_child(go_btn)
 		else:
+			if not seal_ok:
+				var seal_pill := UiKit.make_pill("Sceau requis", C_GOLD, 26)
+				seal_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+				action.add_child(seal_pill)
 			action.add_child(_cost_row("shard", GameData.format_number(cost), C_TEAL, affordable))
-			var unlock_btn := UiKit.make_button("Débloquer", "primary" if affordable else "secondary", 228.0, 34, UiKit.TOUCH_MIN)
+			var unlock_btn := UiKit.make_button(("Débloquer" if seal_ok else "Scellé"), "primary" if affordable else "secondary", 228.0, 34, UiKit.TOUCH_MIN)
 			unlock_btn.accessibility_name = String(b.name)
 			unlock_btn.disabled = not affordable
 			unlock_btn.pressed.connect(on_unlock.bind(idx))
 			action.add_child(unlock_btn)
 		v.add_child(card)
+		if not unlocked:
+			continue
+		var wrap := MarginContainer.new()
+		wrap.add_theme_constant_override("margin_left", 46)
+		wrap.add_theme_constant_override("margin_top", -4)
+		wrap.add_theme_constant_override("margin_bottom", 4)
+		var depths := UiKit.make_col(8)
+		wrap.add_child(depths)
+		for d in GameData.depth_count(idx):
+			var dep: Dictionary = GameData.depth_def(idx, d)
+			var d_unlocked: bool = logic.depth_unlocked(state, idx, d)
+			var here := int(state.current_biome) == idx and cur_depth == d and d_unlocked
+			var dpanel := UiKit.make_panel(UiKit.box(Color(primary, 0.13), 20, Color(primary, 0.48), 2, 18, 10) if here else UiKit.box(Color(0.04, 0.07, 0.14, 0.82), 20, Color(primary, 0.2), 2, 18, 10))
+			var drow := UiKit.make_row(14)
+			drow.alignment = BoxContainer.ALIGNMENT_CENTER
+			dpanel.add_child(drow)
+			var dbadge := UiKit.make_badge("depth" if d_unlocked else "lock", primary if d_unlocked else Color(0.5, 0.57, 0.72), 56.0)
+			dbadge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			drow.add_child(dbadge)
+			var dinfo := UiKit.make_col(2)
+			dinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			dinfo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			drow.add_child(dinfo)
+			var dhead := UiKit.make_row(8)
+			dinfo.add_child(dhead)
+			var dn := UiKit.make_label("Prof. %d · %s" % [d, String(dep.name)], 31, primary.lightened(0.22) if d_unlocked else C_TEXT, "bold")
+			dn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			dhead.add_child(dn)
+			if here:
+				dhead.add_child(UiKit.make_pill("Ici", C_TEAL, 24))
+			dinfo.add_child(UiKit.make_label(String(dep.subtitle), 26, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var dstats := "Dureté ×%s  •  Butin ×%s  •  Armure %s %%  •  Rare %s %%" % [GameData.format_decimal(float(dep.hp_mult), 1), GameData.format_decimal(float(dep.reward_mult), 1), GameData.format_decimal(float(dep.armor) * 100.0, 0), GameData.format_decimal(float(dep.rare_chance) * 100.0, 0)]
+			dinfo.add_child(UiKit.make_label(dstats, 26, primary.lightened(0.12) if d_unlocked else C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var daction := UiKit.make_col(4)
+			daction.custom_minimum_size.x = 208.0
+			daction.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			drow.add_child(daction)
+			if d_unlocked:
+				var db := UiKit.make_button("Ici" if here else "Explorer", "secondary", 208.0, 30, UiKit.TOUCH_MIN)
+				db.accessibility_name = "Profondeur %s" % String(dep.name)
+				db.disabled = here
+				if on_travel_depth.is_valid():
+					db.pressed.connect(on_travel_depth.bind(idx, d))
+				daction.add_child(db)
+			else:
+				var dcost: int = logic.depth_unlock_cost(state, idx, d)
+				var prev_ok: bool = d == 0 or logic.depth_unlocked(state, idx, d - 1)
+				var d_aff := dcost >= 0 and int(state.shards) >= dcost and prev_ok
+				if not prev_ok:
+					daction.add_child(UiKit.make_label("Profondeur précédente requise", 24, C_MUTED, "semi", HORIZONTAL_ALIGNMENT_CENTER, true))
+				else:
+					daction.add_child(_cost_row("shard", GameData.format_number(maxi(0, dcost)), C_TEAL, d_aff))
+				var dbtn := UiKit.make_button("Débloquer", "primary" if d_aff else "secondary", 208.0, 30, UiKit.TOUCH_MIN)
+				dbtn.accessibility_name = "Profondeur %s" % String(dep.name)
+				dbtn.disabled = not d_aff
+				if on_unlock_depth.is_valid():
+					dbtn.pressed.connect(on_unlock_depth.bind(idx, d))
+				daction.add_child(dbtn)
+			depths.add_child(dpanel)
+		v.add_child(wrap)
 	return v

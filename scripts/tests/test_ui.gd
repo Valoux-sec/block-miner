@@ -216,18 +216,18 @@ func _run() -> void:
 	crystal._resolve_palette()
 	var facet_ok: bool = crystal._verts.size() > 0 and crystal._facet_pts.size() == crystal._verts.size() * 3 and crystal._facet_idx.size() == crystal._verts.size() * 3 and crystal._facet_vcols.size() == crystal._verts.size() * 3 and crystal._diamond_buf.size() == 4 and crystal._sparkle_buf.size() == 8
 	_check(facet_ok, "facettes du cristal précalculées en triangles et tampons réutilisés")
-	_check(main.nav_buttons.size() == 5, "5 onglets de navigation")
+	_check(main.nav_buttons.size() == 6, "6 onglets de navigation")
 	_check(main._current_tab == "mine", "onglet initial = Mine")
 	_check(main._hud_labels.has("shards") and main._hud_labels.has("crystals") and main._hud_labels.has("stardust"), "pastilles HUD présentes")
 	_check(main.toast_layer.get_child_count() >= 1 and Game.load_note == "", "note de restauration affichée au démarrage")
 
 	# Accessibilité : noms des onglets et boutons icône, tailles HUD.
-	var expected_tabs := ["Mine", "Forge", "Reliques", "Étoiles", "Défis"]
+	var expected_tabs := ["Mine", "Forge", "Empire", "Reliques", "Étoiles", "Défis"]
 	var tabs_named := true
 	for i in main.nav_buttons.size():
 		if String(main.nav_buttons[i].accessibility_name) != String(expected_tabs[i]):
 			tabs_named = false
-	_check(tabs_named, "les 5 onglets ont un nom accessible")
+	_check(tabs_named, "les 6 onglets ont un nom accessible")
 	_check(main._settings_btn != null and main._settings_btn.accessibility_name == "Réglages", "bouton icône Réglages nommé")
 	_check(main._biome_btn != null and String(main._biome_btn.accessibility_name).begins_with("Sanctuaire"), "bouton HUD Sanctuaire nommé")
 	_check(main._ritual_btn != null and main._ritual_btn.accessibility_name == "Rituel du jour", "bouton HUD Rituel du jour nommé")
@@ -248,7 +248,7 @@ func _run() -> void:
 	var bg_layers_hidden := true
 	var bg_fade_visible := true
 	var bg_shader_frozen := true
-	for tab in ["forge", "relics", "stars", "quests"]:
+	for tab in ["forge", "empire", "relics", "stars", "quests"]:
 		main.show_tab(tab)
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -316,6 +316,39 @@ func _run() -> void:
 	await get_tree().process_frame
 	_check(Game.logic.relic_level(Game.state, "plume") == 2, "affinage Plume de Phénix")
 
+	# Empire : installations, technologies et énergie.
+	Game.state.shards = 500000
+	Game.state.research = 200
+	Game.state.cores = 20
+	main.show_tab("empire")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._current_tab == "empire" and _node_has_text(main.panels_root, "EMPIRE MINIER") and _find_button(main.panels_root, "Installations") != null, "onglet Empire construit")
+	_check(_node_has_text(main.panels_root, "Foreuse sismique") and _node_has_text(main.panels_root, "Énergie"), "installations et énergie affichées")
+	main._on_buy_machine("drill")
+	await get_tree().process_frame
+	_check(Game.logic.machine_level(Game.state, "drill") == 1 and Game.logic.drill_active(Game.state), "achat d'une foreuse depuis l'Empire")
+	main._on_switch_empire_subtab("techs")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._empire_subtab == "techs" and _node_has_text(main.panels_root, "Frappe affûtée") and _node_has_text(main.panels_root, "DESTRUCTION"), "arbre technologique affiché")
+	main._on_buy_tech("frappe")
+	await get_tree().process_frame
+	_check(Game.logic.tech_level(Game.state, "frappe") == 1, "technologie étudiée depuis l'Empire")
+	main._on_switch_empire_subtab("machines")
+	await get_tree().process_frame
+
+	# Codex dans l'onglet Reliques.
+	Game.state.collection["aube_0_0"] = 1
+	main.show_tab("relics")
+	await get_tree().process_frame
+	main._on_switch_relics_subtab("collection")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._relics_subtab == "collection" and _node_has_text(main.panels_root, "Codex des minerais") and _node_has_text(main.panels_root, "Cristal d'aube") and _node_has_text(main.panels_root, "???"), "codex des minerais affiché")
+	main._on_switch_relics_subtab("relics")
+	await get_tree().process_frame
+
 	# Constellation.
 	Game.state.stardust = 20
 	main.show_tab("stars")
@@ -339,6 +372,14 @@ func _run() -> void:
 	main._on_claim_achievement("first_break")
 	await get_tree().process_frame
 	_check(bool(Game.state.achievements_claimed.get("first_break", false)), "exploit réclamé")
+	Game.state.stats.rare_blocks = 3
+	main.show_tab("quests")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "CHRONIQUES DE L'EMPIRE") and _node_has_text(main.panels_root, "Le filon rare"), "chroniques de l'empire affichées")
+	main._on_claim_milestone("m_rare")
+	await get_tree().process_frame
+	_check(bool(Game.state.milestones_claimed.get("m_rare", false)), "chronique réclamée depuis les Défis")
 
 	# Modale des sanctuaires.
 	Game.state.shards = 10000
@@ -353,6 +394,19 @@ func _run() -> void:
 	await get_tree().process_frame
 	_check(bool(Game.state.biomes_unlocked[1]) and int(Game.state.current_biome) == 1, "Canopée de Jade débloquée et visitée")
 	_check(not main._modal_open and main._current_tab == "mine", "modale fermée après déblocage")
+	# Profondeurs dans la modale des sanctuaires.
+	Game.state.shards = 18000
+	main._open_modal("biomes")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.modal_layer, "Sanctuaires & Profondeurs") and _node_has_text(main.modal_layer, "Racines profondes") and _node_has_text(main.modal_layer, "Sceau requis"), "profondeurs et Faille scellée affichées")
+	var depth_btn := _find_named_button(main.modal_layer, "Profondeur Racines profondes")
+	_check(depth_btn != null and not depth_btn.disabled, "bouton de déblocage de profondeur disponible")
+	if depth_btn != null:
+		depth_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.depth_unlocked(Game.state, 1, 1) and int(Game.state.current_depth) == 1 and not main._modal_open, "profondeur débloquée et visitée")
 
 	# Réglages.
 	main._open_modal("settings")
@@ -438,7 +492,7 @@ func _run() -> void:
 	_check(main.nav_buttons[0].has_focus(), "focus rendu à l'onglet actif après la modale")
 
 	# Renaissance.
-	Game.state.run_shards_earned = 15000000
+	Game.state.run_shards_earned = Game.logic.prestige_threshold(Game.state)
 	main.show_tab("stars")
 	await get_tree().process_frame
 	main._on_prestige_pressed()
@@ -452,11 +506,24 @@ func _run() -> void:
 	_check(main._current_tab == "mine", "retour à la Mine après Renaissance")
 	_check(main.panels_root.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_INHERITED and main.nav_buttons[0].has_focus(), "focus restauré sur Mine après Renaissance")
 
+	# Sceaux d'éternité dans l'onglet Étoiles.
+	Game.state.stardust = 20
+	main.show_tab("stars")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "SCEAUX D'ÉTERNITÉ") and _node_has_text(main.panels_root, "Voie de la Destruction"), "sceaux d'éternité affichés")
+	main._on_buy_seal("voie_destruction")
+	await get_tree().process_frame
+	_check(Game.logic.seal_level(Game.state, "voie_destruction") == 1, "sceau gravé depuis l'onglet Étoiles")
+	main.show_tab("mine")
+	await get_tree().process_frame
+
 	# Butin hors-ligne.
-	main._open_offline_modal({"seconds": 3600, "shards": 1234, "rate": 0.34})
+	main._open_offline_modal({"seconds": 3600, "shards": 1234, "rate": 0.34, "research": 120, "cores": 4, "cap_seconds": 43200})
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_check(main._modal_open and main._modal_kind == "offline", "modale hors-ligne ouverte")
+	_check(_node_has_text(main.modal_layer, "Savoir +120") and _node_has_text(main.modal_layer, "Noyaux +4") and _node_has_text(main.modal_layer, "Limite : 12 h"), "butin hors-ligne enrichi affiché")
 	main.close_modal()
 	await get_tree().process_frame
 
@@ -478,7 +545,7 @@ func _run() -> void:
 	_check(int(Game.state.stats.taps) == 1, "toucher simulé dans la zone de minage")
 
 	# Pastilles Forge, Reliques et Sanctuaire (cache réel de _refresh_hud).
-	_check(not main.nav_buttons[1].badge and not main.nav_buttons[2].badge, "Forge et Reliques sans pastille au départ")
+	_check(not main.nav_buttons[1].badge and not main.nav_buttons[2].badge and not main.nav_buttons[3].badge, "Forge, Empire et Reliques sans pastille au départ")
 	_check(main._biome_badge != null and not main._biome_badge.visible, "Sanctuaire sans pastille au départ")
 	_check(main.nav_buttons[1].accessibility_name == "Forge" and main.nav_buttons[1].accessibility_description == "", "onglet Forge nommé pour les lecteurs d'écran")
 	Game.state.shards = 24
@@ -491,16 +558,22 @@ func _run() -> void:
 	main._on_buy_upgrade("pickaxe")
 	await get_tree().process_frame
 	_check(not main.nav_buttons[1].badge and int(Game.state.shards) == 0, "pastille Forge disparue après l'achat")
+	Game.state.shards = 600
+	main._refresh_hud()
+	_check(main.nav_buttons[2].badge, "pastille Empire visible quand une installation est abordable")
+	main._on_buy_machine("drill")
+	await get_tree().process_frame
+	_check(not main.nav_buttons[2].badge and int(Game.state.shards) == 0, "pastille Empire disparue après la construction")
 	Game.state.relics["plume"] = 1
 	Game.state.crystals = 7
 	main._refresh_hud()
-	_check(not main.nav_buttons[2].badge, "pastille Reliques masquée si cristaux insuffisants")
+	_check(not main.nav_buttons[3].badge, "pastille Reliques masquée si cristaux insuffisants")
 	Game.state.crystals = 8
 	main._refresh_hud()
-	_check(main.nav_buttons[2].badge, "pastille Reliques visible quand un affinage est possible")
+	_check(main.nav_buttons[3].badge, "pastille Reliques visible quand un affinage est possible")
 	main._on_refine_relic("plume")
 	await get_tree().process_frame
-	_check(not main.nav_buttons[2].badge and int(Game.state.crystals) == 0, "pastille Reliques disparue après l'affinage")
+	_check(not main.nav_buttons[3].badge and int(Game.state.crystals) == 0, "pastille Reliques disparue après l'affinage")
 	Game.state.shards = int(GameData.biome(1).unlock_cost) - 1
 	main._refresh_hud()
 	_check(not main._biome_badge.visible, "pastille Sanctuaire masquée à un éclat près")
@@ -769,7 +842,7 @@ func _run() -> void:
 	_check(main.mine_view._banner_title == "PALIER D'AURORE 2" and main.mine_view._banner_sub == "Voile d'opale", "bannière d'aurore affichée après celle du sanctuaire")
 
 	# Renaissance : retour aux paliers 1 et file de bannières vidée.
-	Game.state.run_shards_earned = 16000000
+	Game.state.run_shards_earned = Game.logic.prestige_threshold(Game.state)
 	main.show_tab("stars")
 	await get_tree().process_frame
 	main._on_prestige_pressed()

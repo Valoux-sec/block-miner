@@ -7,6 +7,7 @@ const A11Y_GROUP = preload("res://scripts/ui/a11y_group.gd")
 const TABS := [
 	{"id": "mine", "label": "Mine", "icon": "pickaxe"},
 	{"id": "forge", "label": "Forge", "icon": "hammer"},
+	{"id": "empire", "label": "Empire", "icon": "factory"},
 	{"id": "relics", "label": "Reliques", "icon": "gem"},
 	{"id": "stars", "label": "Étoiles", "icon": "star"},
 	{"id": "quests", "label": "Défis", "icon": "trophy"},
@@ -33,6 +34,8 @@ var _hud_cache: Dictionary = {}
 var _tiers_fp := -1
 var _hud_timer := 0.0
 var _pending_aurore_tier := 0
+var _empire_subtab := "machines"
+var _relics_subtab := "relics"
 var _biome_name_label: Label
 var _ritual_name_label: Label
 var _ritual_badge: PanelContainer
@@ -426,12 +429,12 @@ func _build_nav() -> void:
 		nav_buttons.append(nb)
 
 
-func _update_nav_states(has_claim: bool, can_prestige: bool, can_forge: bool, can_relic: bool) -> void:
+func _update_nav_states(has_claim: bool, can_prestige: bool, can_forge: bool, can_relic: bool, can_empire: bool = false) -> void:
 	for i in nav_buttons.size():
 		var nb: NavButton = nav_buttons[i]
 		var id := String(TABS[i].id)
 		var badge := (id == "quests" and has_claim) or (id == "stars" and can_prestige) \
-			or (id == "forge" and can_forge) or (id == "relics" and can_relic)
+			or (id == "forge" and can_forge) or (id == "relics" and can_relic) or (id == "empire" and can_empire)
 		nb.set_state(id == _current_tab, badge)
 
 
@@ -499,12 +502,14 @@ func _rebuild_panel() -> void:
 	match _current_tab:
 		"forge":
 			panel = PanelBuilders.build_forge(Game.state, _on_buy_upgrade)
+		"empire":
+			panel = PanelBuilders.build_empire(Game.state, _empire_subtab, _on_buy_machine, _on_buy_tech, _on_switch_empire_subtab)
 		"relics":
-			panel = PanelBuilders.build_relics(Game.state, _on_refine_relic)
+			panel = PanelBuilders.build_relics(Game.state, _on_refine_relic, _on_switch_relics_subtab, _relics_subtab)
 		"stars":
-			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed)
+			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed, _on_buy_seal)
 		"quests":
-			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday())
+			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone)
 	if panel != null:
 		panels_root.add_child(panel)
 		if panel is ScrollContainer:
@@ -521,7 +526,7 @@ func _process(delta: float) -> void:
 	var now: float = Game.now()
 	var st: Dictionary = Game.state
 	var events: Array = []
-	if Game.logic.sentinel_active(st):
+	if Game.logic.needs_tick(st):
 		events = Game.tick(delta)
 	elif float(st.get("fever_end", 0.0)) > 0.0 and now >= float(st.fever_end):
 		st.fever_end = 0.0
@@ -543,6 +548,7 @@ func _process(delta: float) -> void:
 				_toast("Relique trouvée : " + String(rd.get("name", "Relique")), "gold")
 			if bool(ev.get("boss_spawned", false)):
 				Sfx.play("boss_spawn", 0.95, -4.0)
+			_announce_events(ev)
 			var ev_hints: Array = ev.get("hints", [])
 			hints.append_array(ev_hints)
 		if not hints.is_empty():
@@ -630,9 +636,29 @@ func _tap() -> void:
 		_toast("Relique déjà possédée : +%d cristal%s" % [cd, "s" if cd > 1 else ""], "violet")
 	if bool(ev.get("boss_spawned", false)):
 		Sfx.play("boss_spawn")
+	_announce_events(ev)
 	var tap_hints: Array = ev.get("hints", [])
 	_show_hints(tap_hints)
 	_refresh_hud()
+
+
+func _announce_events(ev: Dictionary) -> void:
+	var disc = ev.get("discovery", {})
+	if disc is Dictionary and not disc.is_empty():
+		var rare := bool(disc.get("rare", false))
+		var rw: Dictionary = disc.get("rewards", {})
+		_toast(("Minerai rare découvert : " if rare else "Nouveau minerai : ") + String(disc.get("name", "")) + "  •  " + PanelBuilders._reward_text(rw), "gold" if rare else "teal", 3.0)
+		if bool(disc.get("completed_depth", false)):
+			_toast("Collection complète : " + String(disc.get("depth_name", "Profondeur")), "gold", 3.2)
+		if bool(disc.get("completed_biome", false)):
+			_toast("Codex du sanctuaire complété !", "gold", 3.4)
+	if String(ev.get("boss_phase_name", "")) != "":
+		_toast("Phase %d — %s : %s" % [int(ev.get("boss_phase", 2)), String(ev.get("boss_phase_name", "")), String(ev.get("boss_mechanic_desc", ""))], "coral", 3.6)
+	if String(ev.get("event_started", "")) != "":
+		var edef: Dictionary = GameData.event_def(String(ev.event_started))
+		_toast("Événement : %s — %s" % [String(edef.get("name", "")), String(edef.get("desc", ""))], "gold", 3.4)
+	if bool(ev.get("legendary", false)):
+		_toast("Gardien légendaire vaincu !", "gold", 3.0)
 
 
 func _cheapest_relic_refine_cost() -> int:
@@ -701,6 +727,7 @@ func _refresh_hud(force: bool = false) -> void:
 	var can_forge: bool = Game.logic.can_buy_any_upgrade(st)
 	var can_relic: bool = Game.logic.can_refine_any_relic(st)
 	var can_unlock: bool = Game.logic.can_unlock_any_biome(st)
+	var can_empire: bool = Game.logic.can_buy_any_machine(st) or Game.logic.can_buy_any_tech(st)
 	if _biome_badge != null:
 		_biome_badge.visible = can_unlock
 	if _biome_btn != null:
@@ -709,12 +736,14 @@ func _refresh_hud(force: bool = false) -> void:
 	if _ritual_btn != null:
 		_ritual_btn.accessibility_description = "Récompense prête" if claimable else "Revenez demain"
 	if force or _hud_cache.get("claim", null) != has_claim or _hud_cache.get("can_p", null) != can_p \
-			or _hud_cache.get("can_forge", null) != can_forge or _hud_cache.get("can_relic", null) != can_relic:
+			or _hud_cache.get("can_forge", null) != can_forge or _hud_cache.get("can_relic", null) != can_relic \
+			or _hud_cache.get("can_empire", null) != can_empire:
 		_hud_cache["claim"] = has_claim
 		_hud_cache["can_p"] = can_p
 		_hud_cache["can_forge"] = can_forge
 		_hud_cache["can_relic"] = can_relic
-		_update_nav_states(has_claim, can_p, can_forge, can_relic)
+		_hud_cache["can_empire"] = can_empire
+		_update_nav_states(has_claim, can_p, can_forge, can_relic, can_empire)
 	# Paliers visuels (pickaxe, Résonance, Sentinelle, Fortune, Aurore, reliques).
 	var tfp := VisualTiers.fingerprint(st)
 	if force or tfp != _tiers_fp:
@@ -739,6 +768,22 @@ func _on_state_changed() -> void:
 		_rebuild_panel()
 
 
+func _on_switch_empire_subtab(subtab: String) -> void:
+	if _empire_subtab == subtab:
+		return
+	_empire_subtab = subtab
+	Sfx.play("ui")
+	_rebuild_panel()
+
+
+func _on_switch_relics_subtab(subtab: String) -> void:
+	if _relics_subtab == subtab:
+		return
+	_relics_subtab = subtab
+	Sfx.play("ui")
+	_rebuild_panel()
+
+
 func _on_daily_changed() -> void:
 	_refresh_hud(true)
 	if not _modal_open and _current_tab == "quests":
@@ -752,7 +797,7 @@ func _on_settings_changed() -> void:
 
 
 func _on_offline_ready(info: Dictionary) -> void:
-	if int(info.get("shards", 0)) > 0:
+	if int(info.get("shards", 0)) > 0 or int(info.get("research", 0)) > 0 or int(info.get("cores", 0)) > 0:
 		Game.consume_offline()
 		_open_offline_modal(info)
 
@@ -764,7 +809,7 @@ func _show_startup_note() -> void:
 
 
 func _check_startup_offline() -> void:
-	if not Game.pending_offline.is_empty() and int(Game.pending_offline.get("shards", 0)) > 0:
+	if not Game.pending_offline.is_empty() and (int(Game.pending_offline.get("shards", 0)) > 0 or int(Game.pending_offline.get("research", 0)) > 0 or int(Game.pending_offline.get("cores", 0)) > 0):
 		var info: Dictionary = Game.consume_offline()
 		_open_offline_modal(info)
 
@@ -808,6 +853,74 @@ func _on_buy_constellation(id: String) -> void:
 	if Game.buy_constellation(id):
 		Sfx.play("buy")
 		Game.vibrate(14)
+	else:
+		Sfx.play("error")
+
+
+func _on_buy_machine(id: String) -> void:
+	if Game.buy_machine(id):
+		Sfx.play("buy")
+		Game.vibrate(12)
+		var def: Dictionary = GameData.machine(id)
+		_toast("Installation construite : " + String(def.get("name", "")), "violet")
+	else:
+		Sfx.play("error")
+
+
+func _on_buy_tech(id: String) -> void:
+	if Game.buy_tech(id):
+		Sfx.play("unlock")
+		Game.vibrate(16)
+		var def: Dictionary = GameData.tech(id)
+		_toast("Technologie étudiée : " + String(def.get("name", "")), "teal")
+	else:
+		Sfx.play("error")
+
+
+func _on_buy_seal(id: String) -> void:
+	if Game.buy_seal(id):
+		Sfx.play("unlock")
+		Game.vibrate(24)
+		var def: Dictionary = GameData.seal(id)
+		_toast("Sceau gravé : " + String(def.get("name", "")), "gold")
+	else:
+		Sfx.play("error")
+
+
+func _on_unlock_depth(biome_idx: int, depth_idx: int) -> void:
+	if Game.unlock_depth(biome_idx, depth_idx):
+		Sfx.play("unlock")
+		Game.vibrate(24)
+		var b: Dictionary = GameData.biome(biome_idx)
+		var dep: Dictionary = GameData.depth_def(biome_idx, depth_idx)
+		close_modal()
+		show_tab("mine", false)
+		mine_view.show_banner("NOUVELLE PROFONDEUR", String(dep.name), Color(String(b.colors.primary)), 2.4)
+		_show_pending_aurore_banner()
+		_toast("Profondeur débloquée : " + String(dep.name), "teal")
+	else:
+		Sfx.play("error")
+
+
+func _on_travel_depth(biome_idx: int, depth_idx: int) -> void:
+	if Game.travel_depth(biome_idx, depth_idx):
+		Sfx.play("ui")
+		var b: Dictionary = GameData.biome(biome_idx)
+		var dep: Dictionary = GameData.depth_def(biome_idx, depth_idx)
+		close_modal()
+		show_tab("mine", false)
+		mine_view.show_banner("VOYAGE", "%s · %s" % [String(b.short), String(dep.name)], Color(String(b.colors.primary)), 2.0)
+		_show_pending_aurore_banner()
+	else:
+		Sfx.play("error")
+
+
+func _on_claim_milestone(id: String) -> void:
+	if Game.claim_milestone(id):
+		Sfx.play("claim")
+		Game.vibrate(18)
+		var def: Dictionary = GameData.milestone(id)
+		_toast("Chronique : %s • %s" % [String(def.get("name", "")), PanelBuilders._reward_text(def.get("reward", {}))], "gold")
 	else:
 		Sfx.play("error")
 
@@ -902,6 +1015,8 @@ func _on_reset_confirm() -> void:
 	close_modal()
 	_pending_aurore_tier = 0
 	_tiers_fp = -1
+	_empire_subtab = "machines"
+	_relics_subtab = "relics"
 	mine_view.clear_banner_queue()
 	Game.reset_game()
 	Sfx.apply_settings(Game.state.settings)
@@ -1105,8 +1220,8 @@ func _rebuild_modal() -> void:
 
 	match _modal_kind:
 		"biomes":
-			body.add_child(_modal_header("CARTE CÉLESTE", "Sanctuaires", UiKit.COL_TEAL))
-			body.add_child(UiKit.make_label("Chaque sanctuaire offre plus d'éclats, des filons plus résistants et un gardien unique.", 30, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			body.add_child(_modal_header("CARTE CÉLESTE", "Sanctuaires & Profondeurs", UiKit.COL_TEAL))
+			body.add_child(UiKit.make_label("Chaque sanctuaire offre un gardien unique et des profondeurs plus dures, plus riches et plus rares. Les blocs blindés résistent aux machines : ton pic reste roi.", 30, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 			var scroll := ScrollContainer.new()
 			scroll.custom_minimum_size = Vector2(0, 980)
 			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1114,7 +1229,7 @@ func _rebuild_modal() -> void:
 			scroll.follow_focus = true
 			var vs := scroll.get_v_scroll_bar()
 			vs.custom_minimum_size.x = 12.0
-			var list := PanelBuilders.make_biome_list(Game.state, _on_unlock_biome, _on_travel_biome)
+			var list := PanelBuilders.make_biome_list(Game.state, _on_unlock_biome, _on_travel_biome, _on_unlock_depth, _on_travel_depth)
 			list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			scroll.add_child(list)
 			body.add_child(scroll)
@@ -1141,7 +1256,8 @@ func _rebuild_modal() -> void:
 			gv.add_child(UiKit.make_label("Poussière stellaire +%d" % reward, 50, UiKit.COL_GOLD_SOFT, "num", HORIZONTAL_ALIGNMENT_CENTER))
 			body.add_child(gain_card)
 			body.add_child(UiKit.make_label("Tu conserves : cristaux, reliques, exploits, constellations et poussière stellaire.", 31, UiKit.COL_GREEN, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
-			body.add_child(UiKit.make_label("Tu perds : éclats, améliorations, sanctuaires débloqués et progression de l'ère.", 31, UiKit.COL_CORAL, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			body.add_child(UiKit.make_label("Tu gardes aussi : machines, technologies, noyaux, savoir, codex et sceaux. Avec Cartes éternelles, tes profondeurs restent ouvertes.", 29, UiKit.COL_GREEN, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			body.add_child(UiKit.make_label("Tu perds : éclats, améliorations, sanctuaires débloqués, profondeurs (sauf sceau) et progression de l'ère.", 31, UiKit.COL_CORAL, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 			var row := UiKit.make_row(16)
 			body.add_child(row)
 			var cancel := UiKit.make_button("Annuler", "secondary", 0.0, 36, UiKit.TOUCH_MIN)
@@ -1154,7 +1270,7 @@ func _rebuild_modal() -> void:
 			row.add_child(confirm)
 		"reset_confirm":
 			body.add_child(_modal_header("RÉINITIALISATION", "Tout effacer ?", UiKit.COL_CORAL))
-			body.add_child(UiKit.make_label("Toute ta progression sera supprimée : éclats, cristaux, reliques, constellations, exploits et sanctuaires. Cette action est définitive.", 32, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			body.add_child(UiKit.make_label("Toute ta progression sera supprimée : éclats, cristaux, reliques, constellations, exploits, sanctuaires, profondeurs, empire, technologies, codex et sceaux. Cette action est définitive.", 32, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 			var row := UiKit.make_row(16)
 			body.add_child(row)
 			var cancel := UiKit.make_button("Annuler", "secondary", 0.0, 36, UiKit.TOUCH_MIN)
@@ -1166,7 +1282,7 @@ func _rebuild_modal() -> void:
 			confirm.pressed.connect(_on_reset_confirm)
 			row.add_child(confirm)
 		"offline":
-			body.add_child(_modal_header("BUTIN HORS-LIGNE", "La Sentinelle a veillé", UiKit.COL_VIOLET))
+			body.add_child(_modal_header("BUTIN HORS-LIGNE", "Ta mine a veillé", UiKit.COL_VIOLET))
 			var info := _offline_info
 			var gain := UiKit.make_panel(UiKit.card_hi_box(Color(UiKit.COL_VIOLET, 0.55), 24, 20))
 			var gv := UiKit.make_col(4)
@@ -1177,10 +1293,19 @@ func _rebuild_modal() -> void:
 			gv.add_child(gain_row)
 			gain_row.add_child(UiKit.make_icon("shard", UiKit.COL_TEAL, 48))
 			gain_row.add_child(UiKit.make_label("+" + GameData.format_number(int(info.get("shards", 0))), 64, UiKit.COL_TEAL.lightened(0.2), "num"))
+			var extra := UiKit.make_row(12)
+			extra.alignment = BoxContainer.ALIGNMENT_CENTER
+			gv.add_child(extra)
+			if int(info.get("research", 0)) > 0:
+				extra.add_child(UiKit.make_label("Savoir +%s" % GameData.format_number(int(info.research)), 30, UiKit.COL_TEAL.lightened(0.1), "semi"))
+			if int(info.get("cores", 0)) > 0:
+				extra.add_child(UiKit.make_label("Noyaux +%s" % GameData.format_number(int(info.cores)), 30, UiKit.COL_VIOLET.lightened(0.2), "semi"))
 			body.add_child(gain)
 			var secs := int(info.get("seconds", 0))
-			body.add_child(UiKit.make_label("Pendant %s, ta Sentinelle a frappé les filons sans relâche." % GameData.format_duration(secs), 32, UiKit.COL_TEXT, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-			body.add_child(UiKit.make_label("Cadence : %s éclats/s  •  Limite : 8 h" % GameData.format_decimal(float(info.get("rate", 0.0)), 1), 28, UiKit.COL_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var cap_secs := int(info.get("cap_seconds", Game.logic.offline_cap_seconds(Game.state)))
+			var cap_h := int(round(float(cap_secs) / 3600.0))
+			body.add_child(UiKit.make_label("Pendant %s, ta Sentinelle et tes machines ont produit sans relâche." % GameData.format_duration(secs), 32, UiKit.COL_TEXT, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			body.add_child(UiKit.make_label("Cadence : %s éclats/s  •  Limite : %d h" % [GameData.format_decimal(float(info.get("rate", 0.0)), 2), cap_h], 28, UiKit.COL_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 			var ok_btn := UiKit.make_button("Récupérer", "primary", 0.0, 38, UiKit.TOUCH_MIN)
 			ok_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			ok_btn.pressed.connect(close_modal)
@@ -1227,8 +1352,11 @@ func _howto_card() -> PanelContainer:
 		"Touche le cristal pour frapper. Enchaîne les coups pour monter le combo.",
 		"Remplis la jauge de Ruée pour gagner ×3 éclats pendant 8 s.",
 		"La Forge renforce ton pic, ta Sentinelle et ta chance.",
-		"Les gardiens apparaissent tous les 10 filons et offrent des reliques.",
-		"La Renaissance transforme ta progression en poussière stellaire permanente.",
+		"Les gardiens apparaissent tous les 10 filons, changent de phase et offrent des reliques.",
+		"Débloque des profondeurs : plus dures, plus riches, avec des minerais rares à collectionner.",
+		"L'Empire construit foreuses, extracteurs et raffineries, alimentés en énergie et améliorés par les technologies.",
+		"Les événements miniers offrent des bonus temporaires sans bloquer la mine.",
+		"La Renaissance transforme ta progression en poussière stellaire et conserve ton empire, tes technologies, ton codex et tes sceaux.",
 	]
 	for line in lines:
 		v.add_child(UiKit.make_label("• " + line, 30, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
