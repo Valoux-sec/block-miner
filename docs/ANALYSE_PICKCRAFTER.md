@@ -1,5 +1,7 @@
 # Analyse de PickCrafter 6.0.47 et conception de Block Miner
 
+> Note : le dossier local `analysis/` (XAPK décompressé et sources analysées) n'est pas versionné dans ce dépôt public ; les chemins ci-dessous décrivent le poste d'analyse.
+
 ## 1. Source analysée
 
 Fichier : `PickCrafter_+Idle+Mine+Clicker_6.0.47_APKPure.xapk` (dans les téléchargements de l'utilisateur).

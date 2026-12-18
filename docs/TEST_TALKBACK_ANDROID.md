@@ -180,7 +180,7 @@ Joindre : `talkback_logcat.txt` et les captures `talkshot-*.png` des écrans en 
   l'état (moyenne ~0,006 à 0,010), écart non perceptible à l'œil ; `perf_probe` aux frappes et en Ruée sans gain
   de temps d'image fiable au-delà du bruit de charge (appels de dessin inchangés), la mesure A/B temporaire du
   shader seul donne ~0,03 à 0,045 ms gagnés par trame sur ce poste.
-- Builds reconstruits avec Godot 4.8 :
+- Builds reconstruits avec Godot 4.8 (fichiers locaux non versionnés, générés dans `build/`) :
   - `build/block-miner.apk` (28 604 132 octets, 18/12/2026 10:06) : signatures v2 et v3 valides, `com.auraforge.blockminer`,
     libellé « Block Miner », pont d'accessibilité Android présent dans `lib/arm64-v8a/libgodot_android.so`
     (`onAccessibilityHoverEvent` : 1), aucun script de test ni sonde dans l'APK ;
