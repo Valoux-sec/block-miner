@@ -72,8 +72,8 @@ func _tech_priority(profile: String) -> Array:
 
 func _constellation_priority(profile: String) -> Array:
 	if profile == "idle":
-		return ["heritage", "maree", "clarte", "ruee", "etoile", "puissance"]
-	return ["clarte", "puissance", "ruee", "heritage", "maree", "etoile"]
+		return ["heritage", "maree", "clarte", "ruee", "etoile", "puissance", "assistance"]
+	return ["clarte", "puissance", "ruee", "heritage", "maree", "etoile", "assistance"]
 
 
 func _seal_priority(profile: String) -> Array:

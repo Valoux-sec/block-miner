@@ -54,7 +54,8 @@ func new_state(now: float = 0.0, today: String = "", yesterday: String = "") -> 
 		"challenge_tier": 0,
 		"stardust_well_level": 0,
 		"relics": {},
-		"constellations": {"clarte": 0, "puissance": 0, "heritage": 0, "maree": 0, "etoile": 0, "ruee": 0},
+		"constellations": {"clarte": 0, "puissance": 0, "heritage": 0, "maree": 0, "etoile": 0, "ruee": 0, "assistance": 0},
+		"assisted_prestige": {"enabled": false, "threshold_pct": GameData.ASSISTED_PRESTIGE_DEFAULT_PCT, "confirm": true},
 		"collection": {},
 		"collection_completed": {},
 		"milestones_claimed": {},
@@ -230,6 +231,33 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 	var raw_const: Dictionary = raw.get("constellations", {}) if raw.get("constellations", {}) is Dictionary else {}
 	for def in GameData.CONSTELLATIONS:
 		s.constellations[def.id] = clampi(int(raw_const.get(def.id, 0)), 0, int(def.max_level))
+
+	# Compatibilité : une sauvegarde antérieure à la Renaissance assistée qui avait
+	# terminé les constellations historiques ou ouvert le puits reçoit Boucle maîtrisée.
+	if not raw_const.has("assistance"):
+		var legacy_const_maxed := true
+		for def in GameData.CONSTELLATIONS:
+			if String(def.id) == "assistance":
+				continue
+			if int(s.constellations[String(def.id)]) < int(def.max_level):
+				legacy_const_maxed = false
+				break
+		var legacy_seals_maxed := true
+		var raw_seals_legacy: Dictionary = raw.get("seals", {}) if raw.get("seals", {}) is Dictionary else {}
+		for def in GameData.SEALS:
+			if clampi(int(raw_seals_legacy.get(def.id, 0)), 0, int(def.max_level)) < int(def.max_level):
+				legacy_seals_maxed = false
+				break
+		if int(s.stardust_well_level) > 0 or (legacy_const_maxed and legacy_seals_maxed):
+			s.constellations["assistance"] = 1
+
+	# Renaissance assistée : option de confort, désactivée si sa constellation manque.
+	var raw_assist: Dictionary = raw.get("assisted_prestige", {}) if raw.get("assisted_prestige", {}) is Dictionary else {}
+	s.assisted_prestige = {
+		"enabled": _as_bool(raw_assist.get("enabled", false)) and constellation_level(s, "assistance") > 0,
+		"threshold_pct": _snap_assisted_pct(int(raw_assist.get("threshold_pct", GameData.ASSISTED_PRESTIGE_DEFAULT_PCT))),
+		"confirm": _as_bool(raw_assist.get("confirm", true), true),
+	}
 
 	# Codex des minerais.
 	var raw_col: Dictionary = raw.get("collection", {}) if raw.get("collection", {}) is Dictionary else {}
@@ -1937,6 +1965,91 @@ func buy_stardust_well(state: Dictionary) -> bool:
 	state.stardust = int(state.stardust) - int(info.cost)
 	state.stardust_well_level = int(info.next_level)
 	return true
+
+
+# ---------------------------------------------------------------------------
+# Renaissance assistée
+# ---------------------------------------------------------------------------
+
+func _snap_assisted_pct(raw_pct: int) -> int:
+	var lo := int(GameData.ASSISTED_PRESTIGE_MIN_PCT)
+	var hi := int(GameData.ASSISTED_PRESTIGE_MAX_PCT)
+	var step := maxi(1, int(GameData.ASSISTED_PRESTIGE_STEP))
+	var clamped := clampi(raw_pct, lo, hi)
+	var snapped := lo + int(round(float(clamped - lo) / float(step))) * step
+	return clampi(snapped, lo, hi)
+
+
+func _assisted_prestige_opt(state: Dictionary) -> Dictionary:
+	var raw = state.get("assisted_prestige", {})
+	return raw if raw is Dictionary else {}
+
+
+func assisted_prestige_unlocked(state: Dictionary) -> bool:
+	return constellation_level(state, "assistance") > 0
+
+
+func assisted_prestige_enabled(state: Dictionary) -> bool:
+	if not assisted_prestige_unlocked(state):
+		return false
+	return _as_bool(_assisted_prestige_opt(state).get("enabled", false))
+
+
+func assisted_prestige_threshold_pct(state: Dictionary) -> int:
+	return _snap_assisted_pct(int(_assisted_prestige_opt(state).get("threshold_pct", GameData.ASSISTED_PRESTIGE_DEFAULT_PCT)))
+
+
+func assisted_prestige_confirm(state: Dictionary) -> bool:
+	return _as_bool(_assisted_prestige_opt(state).get("confirm", true), true)
+
+
+func assisted_prestige_target(state: Dictionary) -> int:
+	## Éclats à réunir dans l'ère : un pourcentage du seuil de Renaissance (minimum 100 %).
+	var pct := float(assisted_prestige_threshold_pct(state)) / 100.0
+	return _capped_value(float(prestige_threshold(state)) * pct)
+
+
+func assisted_prestige_ready(state: Dictionary) -> bool:
+	return assisted_prestige_enabled(state) and int(state.get("run_shards_earned", 0)) >= assisted_prestige_target(state)
+
+
+func set_assisted_prestige_enabled(state: Dictionary, enabled: bool) -> bool:
+	if not assisted_prestige_unlocked(state):
+		return false
+	var opt: Dictionary = _assisted_prestige_opt(state).duplicate()
+	opt["enabled"] = enabled
+	state["assisted_prestige"] = opt
+	return true
+
+
+func set_assisted_prestige_threshold_pct(state: Dictionary, pct: int) -> bool:
+	if not assisted_prestige_unlocked(state):
+		return false
+	var opt: Dictionary = _assisted_prestige_opt(state).duplicate()
+	opt["threshold_pct"] = _snap_assisted_pct(pct)
+	state["assisted_prestige"] = opt
+	return true
+
+
+func adjust_assisted_prestige_threshold(state: Dictionary, steps: int) -> bool:
+	var next_pct := assisted_prestige_threshold_pct(state) + steps * int(GameData.ASSISTED_PRESTIGE_STEP)
+	return set_assisted_prestige_threshold_pct(state, next_pct)
+
+
+func set_assisted_prestige_confirm(state: Dictionary, confirm: bool) -> bool:
+	if not assisted_prestige_unlocked(state):
+		return false
+	var opt: Dictionary = _assisted_prestige_opt(state).duplicate()
+	opt["confirm"] = confirm
+	state["assisted_prestige"] = opt
+	return true
+
+
+func try_auto_assisted_prestige(state: Dictionary) -> int:
+	## Relance l'ère sans confirmation si l'option est active et le seuil atteint.
+	if not assisted_prestige_ready(state) or assisted_prestige_confirm(state):
+		return 0
+	return prestige(state)
 
 
 # ---------------------------------------------------------------------------

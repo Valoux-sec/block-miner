@@ -104,7 +104,8 @@ func _make_state() -> Dictionary:
 		"memoire_empire": 2, "cartographie": 1, "eveil_faille": 1,
 	}
 	st.relics = {"plume": 2, "graine": 1, "boussole": 1, "comete": 0, "oeil": 0, "primordial": 0}
-	st.constellations = {"clarte": 2, "puissance": 1, "heritage": 0, "maree": 1, "etoile": 0, "ruee": 0}
+	st.constellations = {"clarte": 2, "puissance": 1, "heritage": 0, "maree": 1, "etoile": 0, "ruee": 0, "assistance": 1}
+	st.assisted_prestige = {"enabled": true, "threshold_pct": 150, "confirm": true}
 	st.collection = {}
 	for odef in GameData.ORES:
 		var oid := String(odef.id)
@@ -272,6 +273,17 @@ func _run() -> void:
 	await _scroll_to_text(main.panels_root, "PUITS DE POUSSIÈRE STELLAIRE")
 	_clear_toasts()
 	await _snap("15b_stars_puits.png")
+	Game.replace_state_for_debug(_make_state())
+	# Renaissance assistée : confirmation au seuil atteint.
+	var assist_state := _make_state()
+	assist_state.run_shards_earned = Game.logic.assisted_prestige_target(assist_state)
+	Game.replace_state_for_debug(assist_state)
+	main.show_tab("mine")
+	await get_tree().create_timer(0.35).timeout
+	_clear_toasts()
+	await _snap("15c_renaissance_assistee.png")
+	main.close_modal()
+	await get_tree().process_frame
 	Game.replace_state_for_debug(_make_state())
 
 	# 6. Défis : rituel, quêtes, chroniques, exploits.

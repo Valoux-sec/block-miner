@@ -39,6 +39,7 @@ var _hud_timer := 0.0
 var _pending_aurore_tier := 0
 var _empire_subtab := "machines"
 var _relics_subtab := "relics"
+var _assisted_prompted := false
 var _biome_name_label: Label
 var _ritual_name_label: Label
 var _ritual_badge: PanelContainer
@@ -145,6 +146,7 @@ func _ready() -> void:
 	Game.daily_changed.connect(_on_daily_changed)
 	Game.settings_changed.connect(_on_settings_changed)
 	Game.offline_ready.connect(_on_offline_ready)
+	Game.assisted_prestige_done.connect(_on_assisted_prestige_done)
 
 	Sfx.apply_settings(Game.state.settings)
 	_last_biome = int(Game.state.current_biome)
@@ -548,6 +550,10 @@ func _rebuild_panel(keep_scroll: bool = true) -> void:
 			if child is ScrollContainer:
 				_panel_scroll_pos = int((child as ScrollContainer).scroll_vertical)
 				break
+	var focused := get_viewport().gui_get_focus_owner()
+	var restore_focus_id := ""
+	if focused != null and panels_root.is_ancestor_of(focused) and focused.has_meta("focus_id"):
+		restore_focus_id = String(focused.get_meta("focus_id"))
 	UiKit.clear_children(panels_root)
 	if _current_tab == "mine":
 		return
@@ -572,13 +578,23 @@ func _rebuild_panel(keep_scroll: bool = true) -> void:
 		"relics":
 			panel = PanelBuilders.build_relics(Game.state, _on_refine_relic, _on_switch_relics_subtab, _relics_subtab)
 		"stars":
-			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed, _on_buy_seal, _on_buy_stardust_well)
+			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed, _on_buy_seal, _on_buy_stardust_well, _on_assisted_toggle, _on_assisted_threshold, _on_assisted_confirm)
 		"quests":
 			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone, _on_claim_challenge)
 	if panel != null:
 		panels_root.add_child(panel)
 		if panel is ScrollContainer:
 			(panel as ScrollContainer).set_deferred("scroll_vertical", _panel_scroll_pos)
+		if restore_focus_id != "":
+			call_deferred("_restore_panel_focus", restore_focus_id)
+
+
+func _restore_panel_focus(focus_id: String) -> void:
+	if _modal_open or _current_tab == "mine" or panels_root == null:
+		return
+	var found := _find_focus_control(panels_root, focus_id)
+	if found != null:
+		found.grab_focus()
 
 
 # ---------------------------------------------------------------------------
@@ -627,6 +643,25 @@ func _process(delta: float) -> void:
 	if not events.is_empty() or _hud_timer >= 0.1:
 		_hud_timer = 0.0
 		_refresh_hud()
+	_update_assisted_prestige()
+
+
+func _update_assisted_prestige() -> void:
+	if Game.state.is_empty():
+		return
+	var st: Dictionary = Game.state
+	if not Game.logic.assisted_prestige_ready(st):
+		_assisted_prompted = false
+		return
+	if _modal_open:
+		return
+	if not Game.logic.assisted_prestige_confirm(st):
+		Game.check_assisted_prestige()
+		return
+	if _assisted_prompted:
+		return
+	_assisted_prompted = true
+	_open_modal("prestige_assist_confirm")
 
 
 func _is_in_mine_area(pos: Vector2) -> bool:
@@ -1042,6 +1077,48 @@ func _confirm_prestige() -> void:
 		Sfx.play("error")
 
 
+func _on_assisted_toggle() -> void:
+	var enabled: bool = Game.logic.assisted_prestige_enabled(Game.state)
+	if Game.set_assisted_prestige_enabled(not enabled):
+		Sfx.play("ui")
+		_toast("Renaissance assistée : %s" % ("désactivée" if enabled else "activée"), "gold" if not enabled else "info")
+	else:
+		Sfx.play("error")
+
+
+func _on_assisted_threshold(steps: int) -> void:
+	if Game.adjust_assisted_prestige_threshold(steps):
+		Sfx.play("ui")
+	else:
+		Sfx.play("error")
+
+
+func _on_assisted_confirm() -> void:
+	var value: bool = Game.logic.assisted_prestige_confirm(Game.state)
+	if Game.set_assisted_prestige_confirm(not value):
+		Sfx.play("ui")
+	else:
+		Sfx.play("error")
+
+
+func _on_assisted_prestige_later() -> void:
+	_assisted_prompted = true
+	close_modal()
+	_toast("Renaissance assistée reportée : confirme depuis l'onglet Étoiles.", "info")
+
+
+func _on_assisted_prestige_done(reward: int) -> void:
+	if _modal_open and (_modal_kind == "prestige_confirm" or _modal_kind == "prestige_assist_confirm"):
+		close_modal()
+	_pending_aurore_tier = 0
+	mine_view.clear_banner_queue()
+	Sfx.play("prestige")
+	Game.vibrate(36)
+	if _current_tab == "mine":
+		mine_view.show_banner("RENAISSANCE ASSISTÉE", "Poussière stellaire +%d" % reward, UiKit.COL_GOLD, 2.6)
+	_toast("Renaissance assistée : poussière stellaire +%d" % reward, "gold", 2.8)
+
+
 func _on_unlock_biome(idx: int) -> void:
 	if Game.unlock_biome(idx):
 		Sfx.play("unlock")
@@ -1219,14 +1296,14 @@ func _trap_modal_focus() -> void:
 		b.focus_previous = b.get_path_to(prev_btn)
 
 
-func _find_modal_control(node: Node, focus_id: String) -> Control:
+func _find_focus_control(node: Node, focus_id: String) -> Control:
 	if node is Control and node.has_meta("focus_id") and String(node.get_meta("focus_id")) == focus_id:
 		var c := node as Control
 		var disabled: bool = c is BaseButton and (c as BaseButton).disabled
 		if c.focus_mode != Control.FOCUS_NONE and not disabled and c.is_visible_in_tree():
 			return c
 	for child in node.get_children():
-		var found := _find_modal_control(child, focus_id)
+		var found := _find_focus_control(child, focus_id)
 		if found != null:
 			return found
 	return null
@@ -1238,7 +1315,7 @@ func _setup_modal_focus() -> void:
 	_trap_modal_focus()
 	var target: Control = _modal_close_btn
 	if _modal_restore_focus_id != "":
-		var found := _find_modal_control(modal_layer, _modal_restore_focus_id)
+		var found := _find_focus_control(modal_layer, _modal_restore_focus_id)
 		if found != null:
 			target = found
 	_modal_restore_focus_id = ""
@@ -1365,6 +1442,31 @@ func _rebuild_modal() -> void:
 			confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			confirm.pressed.connect(_confirm_prestige)
 			row.add_child(confirm)
+		"prestige_assist_confirm":
+			body.add_child(_modal_header("RENAISSANCE ASSISTÉE", "Seuil atteint", UiKit.COL_GOLD))
+			var reward: int = Game.logic.prestige_reward(Game.state)
+			var gain_card := UiKit.make_panel(UiKit.card_hi_box(Color(UiKit.COL_GOLD, 0.55), 24, 18))
+			var gv := UiKit.make_col(4)
+			gain_card.add_child(gv)
+			gv.add_child(UiKit.make_label("Récompense", 26, UiKit.COL_MUTED, "bold", HORIZONTAL_ALIGNMENT_CENTER))
+			gv.add_child(UiKit.make_label("Poussière stellaire +%d" % reward, 50, UiKit.COL_GOLD_SOFT, "num", HORIZONTAL_ALIGNMENT_CENTER))
+			body.add_child(gain_card)
+			var pct: int = Game.logic.assisted_prestige_threshold_pct(Game.state)
+			var target: int = Game.logic.assisted_prestige_target(Game.state)
+			var run: int = int(Game.state.run_shards_earned)
+			body.add_child(UiKit.make_label("Ton ère a atteint %d %% du seuil de Renaissance (%s / %s éclats)." % [pct, GameData.format_number(run), GameData.format_number(target)], 30, UiKit.COL_TEXT, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			body.add_child(UiKit.make_label("Tu conserves : cristaux, reliques, exploits, constellations et poussière stellaire. Machines, technologies, noyaux, savoir, codex et sceaux restent aussi.", 29, UiKit.COL_GREEN, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			body.add_child(UiKit.make_label("Tu perds : éclats, améliorations, sanctuaires débloqués, profondeurs (sauf sceau) et progression de l'ère.", 30, UiKit.COL_CORAL, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var row := UiKit.make_row(16)
+			body.add_child(row)
+			var later := UiKit.make_button("Plus tard", "secondary", 0.0, 36, UiKit.TOUCH_MIN)
+			later.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			later.pressed.connect(_on_assisted_prestige_later)
+			row.add_child(later)
+			var confirm := UiKit.make_button("Renaître", "primary", 0.0, 36, UiKit.TOUCH_MIN)
+			confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			confirm.pressed.connect(_confirm_prestige)
+			row.add_child(confirm)
 		"reset_confirm":
 			body.add_child(_modal_header("RÉINITIALISATION", "Tout effacer ?", UiKit.COL_CORAL))
 			body.add_child(UiKit.make_label("Toute ta progression sera supprimée : éclats, cristaux, reliques, constellations, exploits, sanctuaires, profondeurs, empire, technologies, codex et sceaux. Cette action est définitive.", 32, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
@@ -1454,6 +1556,7 @@ func _howto_card() -> PanelContainer:
 		"L'Empire construit foreuses, extracteurs et raffineries, alimentés en énergie et améliorés par les technologies.",
 		"Les événements miniers offrent des bonus temporaires sans bloquer la mine.",
 		"La Renaissance transforme ta progression en poussière stellaire et conserve ton empire, tes technologies, ton codex et tes sceaux.",
+		"La Renaissance assistée (constellation Boucle maîtrisée) relance l'ère à un seuil réglable, avec ou sans confirmation.",
 	]
 	for line in lines:
 		v.add_child(UiKit.make_label("• " + line, 30, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))

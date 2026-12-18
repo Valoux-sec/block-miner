@@ -555,7 +555,7 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 # CONSTELLATION / RENAISSANCE
 # ---------------------------------------------------------------------------
 
-static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable, on_seal: Callable = Callable(), on_stardust_well: Callable = Callable()) -> Control:
+static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable, on_seal: Callable = Callable(), on_stardust_well: Callable = Callable(), on_assisted_toggle: Callable = Callable(), on_assisted_threshold: Callable = Callable(), on_assisted_confirm: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("BOUCLE ÉTERNELLE", "Constellation", "Renaissance : repars du Sanctuaire de l'Aube avec des bénédictions qui rendent chaque ère plus rapide.", C_GOLD)
 	var scroll: ScrollContainer = parts[0]
@@ -600,6 +600,90 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 	var dust_pill := UiKit.make_pill("Poussière stellaire : %s" % GameData.format_number(int(state.stardust)), C_GOLD, 30)
 	dust_row.add_child(dust_pill)
 	v.add_child(dust_row)
+
+	v.add_child(_section_title("RENAISSANCE ASSISTÉE"))
+	var a_unlocked: bool = logic.assisted_prestige_unlocked(state)
+	var acard := UiKit.make_panel(UiKit.card_box(24, 18))
+	var acol := UiKit.make_col(12)
+	acard.add_child(acol)
+	var arow := UiKit.make_row(18)
+	arow.alignment = BoxContainer.ALIGNMENT_CENTER
+	acol.add_child(arow)
+	var abadge := UiKit.make_badge("sun" if a_unlocked else "lock", C_GOLD if a_unlocked else Color(0.55, 0.62, 0.78), 76.0)
+	abadge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	arow.add_child(abadge)
+	var ainfo := UiKit.make_col(4)
+	arow.add_child(ainfo)
+	var ahead := UiKit.make_row(10)
+	ainfo.add_child(ahead)
+	var aname := UiKit.make_label("Renaissance assistée", 36, C_TEXT, "bold")
+	aname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ahead.add_child(aname)
+	if not a_unlocked:
+		ainfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var alock := UiKit.make_pill("Verrouillée", Color(0.58, 0.65, 0.8), 26)
+		ahead.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ahead.add_child(alock)
+		var a_unlock_hint := UiKit.make_label("Débloquée par la constellation Boucle maîtrisée (Bénédictions éternelles) : règle le seuil de relance et confirme d'un geste.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true)
+		ainfo.add_child(a_unlock_hint)
+		a_unlock_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	else:
+		var a_enabled: bool = logic.assisted_prestige_enabled(state)
+		var a_pct: int = logic.assisted_prestige_threshold_pct(state)
+		var a_target: int = logic.assisted_prestige_target(state)
+		var a_confirm: bool = logic.assisted_prestige_confirm(state)
+		var a_ready: bool = logic.assisted_prestige_ready(state)
+		ainfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ahead.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ahead.add_child(UiKit.make_pill("Activée" if a_enabled else "Désactivée", C_GREEN if a_enabled else C_MUTED, 26))
+		var a_seuil := UiKit.make_label("Seuil : %d %% du seuil de Renaissance, soit %s éclats." % [a_pct, GameData.format_number(a_target)], 29, C_GOLD.lightened(0.2), "semi", HORIZONTAL_ALIGNMENT_LEFT, true)
+		ainfo.add_child(a_seuil)
+		var a_mode := "Confirmation demandée avant chaque relance." if a_confirm else "Relance automatique dès que le seuil est atteint."
+		if not a_enabled:
+			a_mode = "Option désactivée : la Renaissance reste manuelle."
+		var a_mode_lbl := UiKit.make_label(a_mode, 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true)
+		ainfo.add_child(a_mode_lbl)
+		if a_ready:
+			var a_ready_lbl := UiKit.make_label("Seuil atteint : prêt à renaître." if a_confirm else "Seuil atteint : relance en cours.", 28, C_GREEN, "semi", HORIZONTAL_ALIGNMENT_LEFT, true)
+			ainfo.add_child(a_ready_lbl)
+		var ctrl := UiKit.make_row(12)
+		acol.add_child(ctrl)
+		var minus_btn := UiKit.make_button("−", "secondary", UiKit.TOUCH_MIN, 30, UiKit.TOUCH_MIN)
+		minus_btn.accessibility_name = "Baisser le seuil de Renaissance assistée"
+		minus_btn.set_meta("focus_id", "assisted_minus")
+		minus_btn.disabled = a_pct <= int(GameData.ASSISTED_PRESTIGE_MIN_PCT)
+		if on_assisted_threshold.is_valid():
+			minus_btn.pressed.connect(on_assisted_threshold.bind(-1))
+		ctrl.add_child(minus_btn)
+		var plbl := UiKit.make_label("Seuil : %d %%" % a_pct, 30, C_GOLD.lightened(0.2), "semi", HORIZONTAL_ALIGNMENT_CENTER)
+		plbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ctrl.add_child(plbl)
+		var plus_btn := UiKit.make_button("+", "secondary", UiKit.TOUCH_MIN, 30, UiKit.TOUCH_MIN)
+		plus_btn.accessibility_name = "Monter le seuil de Renaissance assistée"
+		plus_btn.set_meta("focus_id", "assisted_plus")
+		plus_btn.disabled = a_pct >= int(GameData.ASSISTED_PRESTIGE_MAX_PCT)
+		if on_assisted_threshold.is_valid():
+			plus_btn.pressed.connect(on_assisted_threshold.bind(1))
+		ctrl.add_child(plus_btn)
+		var arow2 := UiKit.make_row(12)
+		acol.add_child(arow2)
+		var toggle_btn := UiKit.make_button("Assistance : Activée" if a_enabled else "Assistance : Désactivée", "primary" if a_enabled else "secondary", 0.0, 32, UiKit.TOUCH_MIN)
+		toggle_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		toggle_btn.accessibility_name = "Renaissance assistée"
+		toggle_btn.accessibility_description = "Option activée." if a_enabled else "Option désactivée."
+		toggle_btn.set_meta("focus_id", "assisted_toggle")
+		if on_assisted_toggle.is_valid():
+			toggle_btn.pressed.connect(on_assisted_toggle)
+		arow2.add_child(toggle_btn)
+		var confirm_btn := UiKit.make_button("Confirmation : Activée" if a_confirm else "Confirmation : Désactivée", "primary" if a_confirm else "secondary", 0.0, 32, UiKit.TOUCH_MIN)
+		confirm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		confirm_btn.accessibility_name = "Confirmation avant la Renaissance assistée"
+		confirm_btn.accessibility_description = "Confirmation demandée." if a_confirm else "Relance automatique sans confirmation."
+		confirm_btn.set_meta("focus_id", "assisted_confirm")
+		if on_assisted_confirm.is_valid():
+			confirm_btn.pressed.connect(on_assisted_confirm)
+		arow2.add_child(confirm_btn)
+	v.add_child(acard)
 
 	v.add_child(_section_title("BÉNÉDICTIONS ÉTERNELLES"))
 	for def in GameData.CONSTELLATIONS:

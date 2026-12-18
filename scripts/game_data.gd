@@ -42,6 +42,11 @@ const STARDUST_WELL_BASE_COST := 8
 const STARDUST_WELL_COST_GROWTH := 1.32
 const STARDUST_WELL_BONUS_PER_LEVEL := 0.10
 const STARDUST_WELL_MAX_LEVEL := 200
+# Renaissance assistée : option de confort débloquée par la constellation Boucle maîtrisée.
+const ASSISTED_PRESTIGE_MIN_PCT := 100
+const ASSISTED_PRESTIGE_MAX_PCT := 500
+const ASSISTED_PRESTIGE_STEP := 25
+const ASSISTED_PRESTIGE_DEFAULT_PCT := 100
 const EXTRACTOR_RATE := 0.40
 const DRONE_RATE := 0.005
 const DRONE_OFFLINE_FLAT := 0.002
@@ -281,6 +286,11 @@ const CONSTELLATIONS = [
 		"id": "ruee", "name": "Cœur de la Ruée", "icon": "flame", "color": "#FF7D8A",
 		"desc": "+2 s de Ruée et +0,25 au multiplicateur par niveau.",
 		"max_level": 4, "cost_base": 4, "cost_step": 2
+	},
+	{
+		"id": "assistance", "name": "Boucle maîtrisée", "icon": "echo", "color": "#5FF3E0",
+		"desc": "Débloque la Renaissance assistée : seuil réglable et confirmation avant de relancer l'ère.",
+		"max_level": 1, "cost_base": 6, "cost_step": 0
 	}
 ]
 

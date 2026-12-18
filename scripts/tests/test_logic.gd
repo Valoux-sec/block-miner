@@ -76,6 +76,7 @@ func _initialize() -> void:
 	_test_migration_v2()
 	_test_eternity_endgame()
 	_test_stardust_well()
+	_test_assisted_prestige()
 	_test_balance_progression()
 
 	print("\nRÉSULTAT LOGIQUE: %d réussis, %d échoués" % [_passed, _failed])
@@ -1078,6 +1079,7 @@ func _test_migration_v2() -> void:
 	_check(s.biomes_unlocked.size() == 6 and bool(s.biomes_unlocked[1]) and not bool(s.biomes_unlocked[5]), "biomes complétés à 6 sans perdre Jade")
 	_check(int(s.research) == 0 and int(s.cores) == 0 and logic.machines_total(s) == 0 and logic.techs_total(s) == 0 and logic.seals_owned_total(s) == 0, "nouveaux champs initialisés par défaut")
 	_check(logic.eternal_level(s) == 0 and logic.challenge_tier(s) == 0 and logic.stardust_well_level(s) == 0, "Éternité et puits initialisés à zéro sur une sauvegarde v1")
+	_check(not logic.assisted_prestige_unlocked(s) and not logic.assisted_prestige_enabled(s) and logic.assisted_prestige_threshold_pct(s) == DataScript.ASSISTED_PRESTIGE_DEFAULT_PCT and logic.assisted_prestige_confirm(s), "Renaissance assistée aux valeurs par défaut sur une sauvegarde v1")
 	_check(s.depths_unlocked.size() == 6 and s.depths_unlocked[0].size() == 3 and int(s.current_depth) == 0, "profondeurs initialisées")
 	_check(int(s.block.biome) == 1 and int(s.block.depth) == 0 and s.block.kind == "normal" and _near(float(s.block.hp), 40.0), "bloc en cours conservé")
 	_check(s.collection is Dictionary and s.collection.is_empty() and s.milestones_claimed is Dictionary, "codex et chroniques prêts")
@@ -1086,6 +1088,8 @@ func _test_migration_v2() -> void:
 	cur.eternal_level = 2
 	cur.challenge_tier = 3
 	cur.stardust_well_level = 4
+	cur.constellations["assistance"] = 1
+	cur.assisted_prestige = {"enabled": true, "threshold_pct": 150, "confirm": false}
 	cur.machines["drill"] = 3
 	cur.techs["frappe"] = 2
 	cur.techs["singularite"] = 1
@@ -1108,6 +1112,7 @@ func _test_migration_v2() -> void:
 	_check(int(s2.cores) == 7 and int(s2.research) == 55 and int(s2.collection["aube_0_0"]) == 2 and bool(s2.collection_completed.get("0:0", false)), "codex et monnaies relus après JSON")
 	_check(logic.eternal_level(s2) == 2 and logic.challenge_tier(s2) == 3, "Forge et défis relus après JSON")
 	_check(logic.stardust_well_level(s2) == 4, "puits stellaire relu après JSON")
+	_check(logic.assisted_prestige_unlocked(s2) and logic.assisted_prestige_enabled(s2) and logic.assisted_prestige_threshold_pct(s2) == 150 and not logic.assisted_prestige_confirm(s2), "Renaissance assistée relue après JSON")
 	_check(bool(s2.biomes_unlocked[5]) and bool(s2.depths_unlocked[5][1]) and int(s2.current_biome) == 5 and int(s2.current_depth) == 1, "Faille et profondeur conservées")
 	_check(s2.block.kind == "boss" and bool(s2.block.legendary) and int(s2.block.depth) == 1 and int(s2.block.phases) == 3, "gardien légendaire conservé")
 	_check(String(s2.active_event.id) == "filon_riche" and bool(s2.milestones_claimed.get("m_rare", false)), "événement et chroniques relus")
@@ -1255,6 +1260,95 @@ func _test_stardust_well() -> void:
 	var old: Dictionary = logic.sanitize_state({"version": 1, "stardust_well_level": -4})
 	var dirty_hi: Dictionary = logic.sanitize_state({"version": 1, "stardust_well_level": 99999})
 	_check(logic.stardust_well_level(old) == 0 and logic.stardust_well_level(dirty_hi) == DataScript.STARDUST_WELL_MAX_LEVEL, "puits stellaire borné au chargement")
+
+
+func _test_assisted_prestige() -> void:
+	print("• Renaissance assistée")
+	var s := _fresh(0.0)
+	_check(not logic.assisted_prestige_unlocked(s) and not logic.assisted_prestige_enabled(s), "Renaissance assistée verrouillée au départ")
+	_check(logic.assisted_prestige_threshold_pct(s) == 100 and logic.assisted_prestige_confirm(s), "options par défaut : seuil 100 % et confirmation")
+	_check(not logic.set_assisted_prestige_enabled(s, true) and not logic.set_assisted_prestige_threshold_pct(s, 150) and not logic.set_assisted_prestige_confirm(s, false), "options refusées avant le déblocage")
+	# Déblocage par la constellation Boucle maîtrisée.
+	_check(logic.constellation_cost(s, "assistance") == 6, "Boucle maîtrisée : coût 6 poussières")
+	s.stardust = 5
+	_check(not logic.buy_constellation(s, "assistance"), "Boucle maîtrisée refusée sans poussière")
+	s.stardust = 6
+	_check(logic.buy_constellation(s, "assistance") and logic.assisted_prestige_unlocked(s) and int(s.stardust) == 0, "Boucle maîtrisée achetée : Renaissance assistée débloquée")
+	s.stardust = 6
+	_check(not logic.buy_constellation(s, "assistance") and logic.constellation_level(s, "assistance") == 1, "Boucle maîtrisée limitée à un niveau")
+	# Seuil par défaut = seuil de Renaissance, mais désactivée par défaut.
+	s.run_shards_earned = logic.prestige_threshold(s)
+	_check(logic.assisted_prestige_target(s) == logic.prestige_threshold(s) and not logic.assisted_prestige_ready(s), "cible à 100 % = seuil de Renaissance, inactive tant que désactivée")
+	_check(logic.set_assisted_prestige_enabled(s, true) and logic.assisted_prestige_enabled(s), "Renaissance assistée activée")
+	_check(logic.assisted_prestige_ready(s), "seuil atteint avec confirmation par défaut")
+	_check(logic.try_auto_assisted_prestige(s) == 0 and int(s.stats.prestiges) == 0, "aucune relance automatique quand la confirmation est demandée")
+	_check(logic.set_assisted_prestige_confirm(s, false) and not logic.assisted_prestige_confirm(s), "confirmation désactivée")
+	var reward: int = logic.try_auto_assisted_prestige(s)
+	_check(reward == 3 and int(s.stats.prestiges) == 1 and int(s.run_shards_earned) == 0, "relance automatique au seuil avec la récompense standard")
+	_check(logic.assisted_prestige_enabled(s) and not logic.assisted_prestige_confirm(s) and logic.assisted_prestige_threshold_pct(s) == 100, "options conservées après la Renaissance")
+	# Équilibrage : même récompense et même progression qu'une Renaissance manuelle au même seuil.
+	var m1 := _fresh(0.0)
+	var m2 := _fresh(0.0)
+	for st in [m1, m2]:
+		st.constellations["assistance"] = 1
+		st.stats.prestiges = 2
+		st.run_shards_earned = logic.prestige_threshold(st)
+	logic.set_assisted_prestige_enabled(m2, true)
+	logic.set_assisted_prestige_confirm(m2, false)
+	var manual_reward: int = logic.prestige(m1)
+	var assisted_reward: int = logic.try_auto_assisted_prestige(m2)
+	_check(manual_reward == 3 and assisted_reward == manual_reward and int(m1.stats.prestiges) == int(m2.stats.prestiges) and int(m2.stardust) == int(m1.stardust), "récompense et progression identiques à une Renaissance manuelle")
+	# Seuil réglable : pas de relance sous le seuil choisi.
+	var t := _fresh(0.0)
+	t.constellations["assistance"] = 1
+	t.run_shards_earned = logic.prestige_threshold(t)
+	logic.set_assisted_prestige_enabled(t, true)
+	logic.set_assisted_prestige_confirm(t, false)
+	_check(logic.adjust_assisted_prestige_threshold(t, 4) and logic.assisted_prestige_threshold_pct(t) == 200, "seuil relevé par paliers de 25 %")
+	_check(logic.assisted_prestige_target(t) == int(ceil(float(logic.prestige_threshold(t)) * 2.0)), "cible à 200 % du seuil")
+	_check(not logic.assisted_prestige_ready(t) and logic.try_auto_assisted_prestige(t) == 0 and int(t.stats.prestiges) == 0, "aucune relance sous le seuil choisi")
+	t.run_shards_earned = logic.assisted_prestige_target(t) - 1
+	_check(not logic.assisted_prestige_ready(t), "un éclat sous la cible : pas de relance")
+	t.run_shards_earned = logic.assisted_prestige_target(t)
+	var r200: int = logic.try_auto_assisted_prestige(t)
+	_check(r200 == int(floor(3.0 * pow(2.0, 0.55))) and r200 > 3 and int(t.stats.prestiges) == 1, "relance au seuil de 200 % avec la récompense correspondante")
+	# Bornes du seuil.
+	logic.set_assisted_prestige_threshold_pct(t, 0)
+	_check(logic.assisted_prestige_threshold_pct(t) == 100, "seuil minimal borné à 100 %")
+	logic.set_assisted_prestige_threshold_pct(t, 9999)
+	_check(logic.assisted_prestige_threshold_pct(t) == 500, "seuil maximal borné à 500 %")
+	logic.set_assisted_prestige_threshold_pct(t, 113)
+	_check(logic.assisted_prestige_threshold_pct(t) == 125, "seuil aligné sur les paliers de 25 %")
+	var cap := _fresh(0.0)
+	cap.constellations["assistance"] = 1
+	cap.stats.prestiges = 100
+	logic.set_assisted_prestige_threshold_pct(cap, 500)
+	_check(logic.assisted_prestige_target(cap) == int(GameData.MAX_ECONOMY_VALUE), "cible plafonnée sans débordement")
+	# Conservation à la Renaissance et assainissement.
+	var save := _fresh(0.0)
+	save.constellations["assistance"] = 1
+	save.assisted_prestige = {"enabled": true, "threshold_pct": 175, "confirm": false}
+	save.run_shards_earned = logic.prestige_threshold(save)
+	logic.prestige(save)
+	_check(logic.assisted_prestige_enabled(save) and logic.assisted_prestige_threshold_pct(save) == 175 and not logic.assisted_prestige_confirm(save), "options conservées après une Renaissance manuelle")
+	var parsed = JSON.parse_string(JSON.stringify(save))
+	var reloaded: Dictionary = logic.sanitize_state(parsed)
+	_check(logic.assisted_prestige_unlocked(reloaded) and logic.assisted_prestige_enabled(reloaded) and logic.assisted_prestige_threshold_pct(reloaded) == 175 and not logic.assisted_prestige_confirm(reloaded), "options relues après JSON")
+	var orphan: Dictionary = logic.sanitize_state({"version": 1, "constellations": {"assistance": 0}, "assisted_prestige": {"enabled": true, "threshold_pct": 9999, "confirm": "non"}})
+	_check(not logic.assisted_prestige_unlocked(orphan) and not logic.assisted_prestige_enabled(orphan) and logic.assisted_prestige_threshold_pct(orphan) == 500 and not logic.assisted_prestige_confirm(orphan), "sauvegarde sans déblocage : option désactivée et seuil borné")
+	# Compatibilité : une sauvegarde de fin de partie d'avant la Renaissance assistée garde son puits ouvert.
+	var legacy_const := {}
+	for def in GameData.CONSTELLATIONS:
+		if String(def.id) != "assistance":
+			legacy_const[String(def.id)] = int(def.max_level)
+	var legacy_seals := {}
+	for def in GameData.SEALS:
+		legacy_seals[String(def.id)] = int(def.max_level)
+	var legacy: Dictionary = logic.sanitize_state({"version": 2, "constellations": legacy_const, "seals": legacy_seals, "stardust_well_level": 5})
+	_check(logic.assisted_prestige_unlocked(legacy) and logic.constellation_level(legacy, "assistance") == 1 and logic.stardust_well_unlocked(legacy) and _near(logic.stardust_well_multiplier(legacy), 1.5), "sauvegarde de fin de partie migrée : Boucle maîtrisée offerte et puits conservé")
+	_check(not logic.assisted_prestige_enabled(legacy) and logic.assisted_prestige_confirm(legacy), "Renaissance assistée désactivée par défaut après migration")
+	var partial_legacy: Dictionary = logic.sanitize_state({"version": 2, "constellations": {"clarte": 7}, "seals": legacy_seals})
+	_check(not logic.assisted_prestige_unlocked(partial_legacy), "sauvegarde partielle sans Boucle maîtrisée reste verrouillée")
 
 
 func _test_balance_progression() -> void:

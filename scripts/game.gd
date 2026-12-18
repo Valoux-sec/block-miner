@@ -5,6 +5,7 @@ signal state_changed
 signal daily_changed
 signal settings_changed
 signal offline_ready(info)
+signal assisted_prestige_done(reward: int)
 
 const LogicScript = preload("res://scripts/game_logic.gd")
 const SAVE_FILE := "block_miner_save.json"
@@ -414,6 +415,39 @@ func prestige() -> int:
 	if reward > 0:
 		_mark_changed()
 		persist()
+	return reward
+
+
+func set_assisted_prestige_enabled(enabled: bool) -> bool:
+	if logic.set_assisted_prestige_enabled(state, enabled):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func adjust_assisted_prestige_threshold(steps: int) -> bool:
+	if logic.adjust_assisted_prestige_threshold(state, steps):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func set_assisted_prestige_confirm(value: bool) -> bool:
+	if logic.set_assisted_prestige_confirm(state, value):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func check_assisted_prestige() -> int:
+	var reward: int = logic.try_auto_assisted_prestige(state)
+	if reward > 0:
+		_mark_changed()
+		persist()
+		assisted_prestige_done.emit(reward)
 	return reward
 
 

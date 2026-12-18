@@ -613,6 +613,75 @@ func _run() -> void:
 	_check(main._current_tab == "mine", "retour à la Mine après Renaissance")
 	_check(main.panels_root.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_INHERITED and main.nav_buttons[0].has_focus(), "focus restauré sur Mine après Renaissance")
 
+	# Renaissance assistée : verrouillée, débloquée par Boucle maîtrisée, réglable, confirmation puis automatique.
+	Game.state.run_shards_earned = 0
+	Game.state.stardust = 0
+	main.show_tab("stars")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "RENAISSANCE ASSISTÉE") and _node_has_text(main.panels_root, "Verrouillée") and _find_named_button(main.panels_root, "Renaissance assistée") == null, "Renaissance assistée verrouillée sans Boucle maîtrisée")
+	Game.state.stardust = 6
+	main.show_tab("stars")
+	await get_tree().process_frame
+	main._on_buy_constellation("assistance")
+	await get_tree().process_frame
+	_check(Game.logic.assisted_prestige_unlocked(Game.state) and Game.logic.constellation_level(Game.state, "assistance") == 1 and int(Game.state.stardust) == 0, "Boucle maîtrisée achetée depuis les Étoiles")
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var assist_btn := _find_named_button(main.panels_root, "Renaissance assistée")
+	_check(assist_btn != null and assist_btn.text == "Assistance : Désactivée" and _node_has_text(main.panels_root, "Seuil : 100 %"), "Renaissance assistée débloquée avec seuil par défaut")
+	var confirm_btn := _find_named_button(main.panels_root, "Confirmation avant la Renaissance assistée")
+	_check(confirm_btn != null and confirm_btn.text == "Confirmation : Activée", "confirmation de Renaissance assistée activée par défaut")
+	if assist_btn != null:
+		assist_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.assisted_prestige_enabled(Game.state) and _find_named_button(main.panels_root, "Renaissance assistée").text == "Assistance : Activée", "Renaissance assistée activée depuis l'onglet Étoiles")
+	var plus_btn := _find_named_button(main.panels_root, "Monter le seuil de Renaissance assistée")
+	_check(plus_btn != null and not plus_btn.disabled, "bouton Monter le seuil disponible")
+	if plus_btn != null:
+		plus_btn.grab_focus()
+		plus_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.assisted_prestige_threshold_pct(Game.state) == 125 and _node_has_text(main.panels_root, "Seuil : 125 %"), "seuil de Renaissance assistée relevé à 125 %")
+	var plus_after := _find_named_button(main.panels_root, "Monter le seuil de Renaissance assistée")
+	_check(plus_after != null and plus_after.has_focus(), "focus conservé sur le réglage du seuil après reconstruction")
+	Game.state.run_shards_earned = Game.logic.assisted_prestige_target(Game.state)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._modal_open and main._modal_kind == "prestige_assist_confirm" and _node_has_text(main.modal_layer, "Seuil atteint") and _node_has_text(main.modal_layer, "Poussière stellaire +"), "confirmation de Renaissance assistée ouverte au seuil")
+	var prestiges_before := int(Game.state.stats.prestiges)
+	var later_btn := _find_button(main.modal_layer, "Plus tard")
+	_check(later_btn != null, "bouton Plus tard présent dans la confirmation assistée")
+	if later_btn != null:
+		later_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(not main._modal_open and int(Game.state.stats.prestiges) == prestiges_before, "Renaissance assistée reportée sans relance")
+	main._on_assisted_confirm()
+	await get_tree().process_frame
+	_check(not Game.logic.assisted_prestige_confirm(Game.state), "confirmation désactivée depuis l'onglet Étoiles")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(int(Game.state.stats.prestiges) == prestiges_before + 1 and int(Game.state.run_shards_earned) == 0 and Game.logic.assisted_prestige_enabled(Game.state), "Renaissance assistée automatique au seuil sans confirmation")
+	_check(_node_has_text(main.toast_layer, "Renaissance assistée"), "toast de Renaissance assistée affiché")
+	main._open_modal("settings")
+	Game.state.run_shards_earned = Game.logic.assisted_prestige_target(Game.state)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._modal_open and int(Game.state.stats.prestiges) == prestiges_before + 1 and int(Game.state.run_shards_earned) > 0, "pas de Renaissance assistée automatique pendant une modale")
+	main.close_modal()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(int(Game.state.stats.prestiges) == prestiges_before + 2 and int(Game.state.run_shards_earned) == 0, "Renaissance assistée automatique après fermeture de la modale")
+	main._on_assisted_toggle()
+	await get_tree().process_frame
+	_check(not Game.logic.assisted_prestige_enabled(Game.state), "Renaissance assistée désactivée depuis l'onglet Étoiles")
+
 	# Sceaux d'éternité dans l'onglet Étoiles.
 	Game.state.stardust = 20
 	main.show_tab("stars")
