@@ -56,6 +56,14 @@ func _initialize() -> void:
 	_test_sanitize()
 	_test_save_rotation()
 	_test_formatting()
+	_test_depths_and_codex()
+	_test_boss_mechanics()
+	_test_empire_techs_seals()
+	_test_prestige_persistence()
+	_test_events()
+	_test_milestones_and_achievements()
+	_test_offline_empire()
+	_test_migration_v2()
 	_test_balance_progression()
 
 	print("\nRÉSULTAT LOGIQUE: %d réussis, %d échoués" % [_passed, _failed])
@@ -74,7 +82,7 @@ func _test_initial_state() -> void:
 	_check(s.block.kind == "normal" and int(s.block.biome) == 0, "premier filon normal")
 	_check(_near(float(s.block.hp), 30.0) and _near(float(s.block.max_hp), 30.0), "PV du premier filon = 30")
 	_check(_near(float(s.block.reward), 12.0), "butin du premier filon = 12")
-	_check(s.biomes_unlocked.size() == 5 and s.biomes_unlocked[0] and not s.biomes_unlocked[1], "un seul biome au départ")
+	_check(s.biomes_unlocked.size() == 6 and s.biomes_unlocked[0] and not s.biomes_unlocked[1] and not s.biomes_unlocked[5], "un seul biome au départ (6 sanctuaires définis)")
 	_check(s.quests.ids.size() == 3 and s.quests.date == TODAY, "trois quêtes du jour")
 	_check(s.quests.ids[0] == "taps", "la quête de coups est toujours présente")
 	_check(_near(logic.pickaxe_damage(s), 10.0), "dégâts de base = 10")
@@ -390,14 +398,14 @@ func _test_prestige() -> void:
 	_check(int(s.shards) == 0 and int(s.run_shards_earned) == 0, "éclats et ère remis à zéro")
 	_check(int(s.crystals) == 42 and logic.relic_level(s, "plume") == 2, "cristaux et reliques conservés")
 	_check(int(s.constellations.clarte) == 1, "constellations conservées")
-	_check(s.biomes_unlocked == [true, false, false, false, false] and int(s.current_biome) == 0, "biomes remis à zéro")
+	_check(s.biomes_unlocked == [true, false, false, false, false, false] and int(s.current_biome) == 0, "biomes remis à zéro")
 	_check(logic.upgrade_level(s, "pickaxe") == 0 and logic.upgrade_level(s, "sentinel") == 0, "améliorations remises à zéro")
 	_check(int(s.stats.prestiges) == 1 and int(s.stats.best_run_shards) >= DataScript.PRESTIGE_THRESHOLD, "statistiques de Renaissance")
 	_check(s.block.hp > 0.0 and s.block.kind != "boss" and int(s.block.biome) == 0, "nouveau filon de départ")
 	_check(_near(float(s.fever_end), 0.0) and int(s.combo) == 0, "Ruée et combo réinitialisés")
 	# Héritage.
 	s.constellations.heritage = 2
-	s.run_shards_earned = DataScript.PRESTIGE_THRESHOLD * 5
+	s.run_shards_earned = logic.prestige_threshold(s) * 5
 	var r2: int = logic.prestige(s)
 	_check(r2 == int(floor(3.0 * pow(5.0, 0.55))), "récompense croissante")
 	_check(logic.upgrade_level(s, "pickaxe") == 6 and logic.upgrade_level(s, "sentinel") == 2, "Héritage offre des niveaux de départ")
@@ -512,7 +520,7 @@ func _test_blessing() -> void:
 	s.blessing.last_date = "2026-12-10"
 	s.blessing.streak = 5
 	var p3: Dictionary = logic.blessing_preview(s, TODAY, YESTERDAY)
-	_check(p3.claimable and int(p3.streak) == 1 and int(p3.cycle_day) == 1, "série interrompue : retour au jour 1")
+	_check(p3.claimable and int(p3.streak) == 3 and int(p3.cycle_day) == 3, "série interrompue : décroissance douce (5 → 3)")
 	# Cycle de 7 jours.
 	s.blessing.last_date = YESTERDAY
 	s.blessing.streak = 7
@@ -542,7 +550,7 @@ func _test_achievements() -> void:
 	s.relics["boussole"] = 1
 	var col := GameData.achievement("relics_3")
 	_check(logic.achievement_value(s, col) == 3 and logic.is_achievement_claimable(s, col), "exploit de collection basé sur les reliques")
-	s.biomes_unlocked = [true, true, true, true, false]
+	s.biomes_unlocked = [true, true, true, true, false, false]
 	var exp := GameData.achievement("biomes_4")
 	_check(logic.is_achievement_claimable(s, exp), "exploit de biomes basé sur les sanctuaires débloqués")
 
@@ -672,6 +680,408 @@ func _test_formatting() -> void:
 	_check(GameData.format_duration(8100) == "2 h 15 min", "durée en heures")
 	_check(GameData.relic_bonus_text("plume", 1) == "+6 % d'éclats", "texte bonus relique")
 	_check(GameData.relic_bonus_text("graine", 0) == "Relique verrouillée", "relique verrouillée")
+
+
+func _test_depths_and_codex() -> void:
+	print("• Profondeurs et codex")
+	var s := _fresh(0.0)
+	_check(s.depths_unlocked.size() == 6 and s.depths_unlocked[0].size() == 3, "trois profondeurs par sanctuaire")
+	_check(logic.depth_unlocked(s, 0, 0) and not logic.depth_unlocked(s, 0, 1) and logic.depths_owned(s) == 1, "seule la surface est ouverte au départ")
+	_check(logic.depth_unlock_cost(s, 0, 1) == 1200 and logic.depth_unlock_cost(s, 0, 0) == -1, "coût de déblocage d'une profondeur")
+	_check(not logic.unlock_depth(s, 0, 1) and int(s.current_depth) == 0, "profondeur refusée sans éclats")
+	s.shards = 1200
+	_check(logic.unlock_depth(s, 0, 1), "Galeries de quartz débloquées")
+	_check(int(s.current_depth) == 1 and int(s.block.depth) == 1 and int(s.shards) == 0, "voyage automatique dans la nouvelle profondeur")
+	_check(_near(float(s.block.max_hp), 54.0) and _near(float(s.block.reward), 27.6) and _near(float(s.block.armor), 0.20), "blocs plus durs, plus riches et blindés")
+	_check(not logic.unlock_depth(s, 0, 2), "profondeur 2 refusée sans éclats")
+	s.shards = 12000
+	_check(logic.unlock_depth(s, 0, 2), "Gouffre lumineux débloqué")
+	_check(_near(float(s.block.max_hp), 108.0) and _near(float(s.block.reward), 67.2) and _near(float(s.block.armor), 0.35), "statistiques de la profondeur 2")
+	_check(logic.depths_owned(s) == 3, "trois profondeurs possédées")
+	_check(logic.travel_depth(s, 0, 0) and int(s.current_depth) == 0 and int(s.block.depth) == 0, "retour à la surface")
+	_check(not logic.travel_depth(s, 1, 0), "voyage refusé vers un sanctuaire verrouillé")
+	var disc := _fresh(0.0)
+	disc.techs["profondeur"] = 5
+	_check(logic.depth_unlock_cost(disc, 1, 1) == 10800, "Cartographie des abysses réduit le coût de 40 %")
+	# Faille Primordiale : sceau obligatoire.
+	var f := _fresh(0.0)
+	f.shards = int(GameData.biome(5).unlock_cost)
+	_check(not logic.unlock_biome(f, 5) and not f.biomes_unlocked[5], "Faille scellée sans Éveil de la Faille")
+	f.stats.prestiges = 5
+	f.stardust = 30
+	_check(not logic.can_buy_seal(f, "eveil_faille"), "Éveil de la Faille demande 6 Renaissances")
+	f.stats.prestiges = 6
+	_check(logic.can_buy_seal(f, "eveil_faille") and logic.buy_seal(f, "eveil_faille"), "sceau Éveil de la Faille gravé")
+	_check(logic.unlock_biome(f, 5) and int(f.current_biome) == 5 and int(f.current_depth) == 0, "Faille Primordiale débloquée et visitée")
+	_check(logic.depths_owned(f) == 2 and int(f.block.biome) == 5, "profondeur de surface de la Faille ouverte")
+	# Codex : découvertes durables et complétion.
+	var c := _fresh(0.0)
+	var rare_r := RandomNumberGenerator.new()
+	rare_r.seed = 77
+	_check(c.collection.is_empty() and logic.collection_total() == 54, "codex vide avec 54 minerais")
+	c.block = logic._make_block(0, "normal", 0, 0)
+	c.block.hp = 1.0
+	var ev1: Dictionary = logic.tap(c, 1000.0, rare_r)
+	_check(ev1.broke and ev1.discovery is Dictionary and String(ev1.discovery.get("id", "")) == "aube_0_0", "premier minerai découvert")
+	_check(logic.collection_count(c) == 1 and int(c.research) >= 4, "découverte enregistrée et savoir crédité")
+	c.block = logic._make_block(0, "normal", 1, 0)
+	c.block.hp = 1.0
+	var ev2: Dictionary = logic.tap(c, 1010.0, rare_r)
+	_check(ev2.broke and c.collection.has("aube_0_1"), "deuxième minerai courant découvert")
+	var prog: Dictionary = logic.depth_collection_progress(c, 0, 0)
+	_check(int(prog.found) == 2 and int(prog.total) == 3 and not bool(prog.complete), "collection de profondeur à 2 / 3")
+	var cores_before := int(c.cores)
+	c.block = logic._make_block(0, "ore", 2, 0)
+	c.block.hp = 1.0
+	var ev3: Dictionary = logic.tap(c, 1020.0, rare_r)
+	_check(ev3.broke and c.collection.has("aube_0_r") and bool(ev3.discovery.get("completed_depth", false)), "minerai rare découvert et collection complétée")
+	_check(bool(c.collection_completed.get("0:0", false)) and logic.collection_completed_count(c) >= 1, "complétion de profondeur enregistrée")
+	_check(int(c.cores) >= cores_before + 3, "récompense de complétion en noyaux créditée")
+	var ore_block: Dictionary = logic._make_block(0, "ore", 3, 0)
+	var vein_block: Dictionary = logic._make_block(0, "vein", 4, 0)
+	_check(_near(float(ore_block.max_hp), 30.0 * 2.2) and _near(float(vein_block.max_hp), 30.0 * 4.0), "minerai rare ×2,2 PV et grande veine ×4 PV")
+	_check(_near(float(ore_block.reward), 12.0 * 4.5) and _near(float(vein_block.reward), 12.0 * 8.0), "butin des minerais rares et grandes veines")
+	for def in GameData.ORES:
+		if int(def.biome) == 0 and not c.collection.has(String(def.id)):
+			var dummy := {}
+			logic._record_ore(c, String(def.id), dummy)
+	_check(logic.biome_collection_complete(c, 0) and bool(c.collection_completed.get("b:0", false)), "collection de biome complète")
+
+
+func _test_boss_mechanics() -> void:
+	print("• Gardiens à phases")
+	var s := _fresh(0.0)
+	var b0: Dictionary = logic._make_block(0, "boss", 0, 0)
+	_check(int(b0.phases) == 2 and String(b0.mechanic) == "voile", "gardien de l'Aube à deux phases")
+	b0.phase = 1
+	_check(_near(logic.boss_damage_mult(s, b0, "auto", false, 100.0), 0.5) and _near(logic.boss_damage_mult(s, b0, "tap", false, 100.0), 1.0), "Voile d'aurore : machines -50 % en phase 2")
+	b0.phase = 0
+	_check(_near(logic.boss_damage_mult(s, b0, "auto", false, 100.0), 1.0), "Voile inactif en phase 1")
+	var maree: Dictionary = logic._make_block(2, "boss", 0, 0)
+	maree.phase = 1
+	_check(_near(logic.boss_damage_mult(s, maree, "tap", false, 100.0), 0.65) and _near(logic.boss_damage_mult(s, maree, "auto", false, 100.0), 1.0), "Marée : coups du joueur -35 % en phase 2")
+	maree.phase = 2
+	_check(_near(logic.boss_damage_mult(s, maree, "tap", false, 100.0), 1.0) and _near(logic.boss_damage_mult(s, maree, "auto", false, 100.0), 0.5), "Marée : machines -50 % en phase 3")
+	var forge: Dictionary = logic._make_block(3, "boss", 0, 0)
+	forge.phase = 1
+	_check(_near(logic.boss_damage_mult(s, forge, "auto", false, 100.0), 0.75) and _near(logic.boss_damage_mult(s, forge, "tap", true, 100.0), 1.2), "Forge : résistance auto croissante, critique perçant")
+	forge.phase = 2
+	_check(_near(logic.boss_damage_mult(s, forge, "auto", false, 100.0), 0.5), "Forge phase 3 : machines -50 %")
+	var nova: Dictionary = logic._make_block(4, "boss", 0, 0)
+	_check(_near(logic.boss_damage_mult(s, nova, "tap", false, 1.0), 1.5) and _near(logic.boss_damage_mult(s, nova, "tap", false, 5.0), 1.0), "Nova : fenêtre d'ouverture périodique +50 %")
+	var primo: Dictionary = logic._make_block(5, "boss", 0, 0)
+	primo.phase = 1
+	_check(_near(logic.boss_damage_mult(s, primo, "tap", false, 100.0), 0.7) and _near(logic.boss_damage_mult(s, primo, "auto", false, 100.0), 1.0), "Primordial phase 2 : coups du joueur -30 %")
+	primo.phase = 2
+	_check(_near(logic.boss_damage_mult(s, primo, "auto", false, 100.0), 0.5), "Primordial phase 3 : machines -50 %")
+	# Régénération du gardien de Jade.
+	var r := _fresh(0.0)
+	r.biomes_unlocked[1] = true
+	r.current_biome = 1
+	var regen: Dictionary = logic._make_block(1, "boss", 0, 0)
+	regen.phase = 1
+	regen.hp = float(regen.max_hp) * 0.4
+	r.block = regen
+	r.last_tap_time = -1000.0
+	var hp_start := float(regen.hp)
+	logic.tick_auto(r, 5000.0, rng, 5.0)
+	_check(float(r.block.hp) > hp_start and _near(float(r.block.hp), hp_start + float(regen.max_hp) * 0.1), "Sève régénérante : +2 % PV/s sans coup du joueur")
+	r.last_tap_time = 5000.0
+	var hp_after := float(r.block.hp)
+	logic.tick_auto(r, 5002.0, rng, 5.0)
+	_check(_near(float(r.block.hp), hp_after), "pas de régénération si le joueur frappe encore")
+	# Spawn d'un gardien légendaire après une Renaissance.
+	var l := _fresh(0.0)
+	l.stats.prestiges = 1
+	l.per_biome[0].bosses = 1
+	var lr := RandomNumberGenerator.new()
+	lr.seed = 7
+	var got_legend := false
+	for i in 400:
+		l.per_biome[0].blocks_since_boss = 10
+		l.block_serial = i + 1
+		var nb: Dictionary = logic._spawn_next(l, 0, lr)
+		if bool(nb.legendary):
+			got_legend = true
+			_check(_near(float(nb.max_hp), 240.0 * 1.6) and _near(float(nb.reward), 120.0 * 2.5), "gardien légendaire : ×1,6 PV et ×2,5 butin")
+			break
+	_check(got_legend, "un gardien légendaire peut apparaître après une Renaissance")
+	var no_l := _fresh(0.0)
+	no_l.per_biome[0].bosses = 5
+	var nr := RandomNumberGenerator.new()
+	nr.seed = 7
+	var any_legend := false
+	for i in 120:
+		no_l.per_biome[0].blocks_since_boss = 10
+		no_l.block_serial = i + 1
+		if bool(logic._spawn_next(no_l, 0, nr).legendary):
+			any_legend = true
+			break
+	_check(not any_legend, "aucun gardien légendaire avant la première Renaissance")
+
+
+func _test_empire_techs_seals() -> void:
+	print("• Empire, énergie, technologies et sceaux")
+	var s := _fresh(0.0)
+	s.shards = 100000
+	_check(logic.machine_cost(s, "drill") == 600, "coût initial de la foreuse")
+	_check(logic.buy_machine(s, "drill") and logic.machine_level(s, "drill") == 1 and int(s.shards) == 99400, "foreuse construite")
+	_check(logic.machine_cost(s, "drill") == 768, "coût suivant de la foreuse")
+	_check(logic.drill_active(s) and logic.automation_active(s) and logic.drill_dps(s) > 0.0, "automatisation active sans Sentinelle")
+	s.block.hp = 100000.0
+	s.block.max_hp = 100000.0
+	s.drill_timer = logic.drill_interval(s) - 0.01
+	var evs: Array = logic.tick_auto(s, 2000.0, rng, 1.0)
+	_check(evs.size() >= 1 and String(evs[0].source) == "drill" and float(evs[0].damage) > 0.0, "la foreuse frappe automatiquement")
+	# Énergie.
+	var e := _fresh(0.0)
+	e.machines["drill"] = 10
+	_check(_near(logic.power_capacity(e), 5.0) and _near(logic.power_demand(e), 15.0) and _near(logic.power_efficiency(e), 0.35), "manque d'énergie : efficacité minimale 35 %")
+	e.machines["reactor"] = 4
+	_check(_near(logic.power_capacity(e), 25.0) and _near(logic.power_efficiency(e), 1.0), "centrales : énergie suffisante et efficacité 100 %")
+	e.techs["recyclage"] = 5
+	_check(_near(logic.power_demand(e), 12.0), "Recyclage thermique réduit la demande de 20 %")
+	# Technologies.
+	var t := _fresh(0.0)
+	_check(int(logic.tech_cost_info(t, "frappe").research) == 160 and logic.tech_requirements_met(t, "frappe") and not logic.can_buy_tech(t, "frappe"), "technologie de départ non achetable sans savoir")
+	t.research = 160
+	_check(logic.can_buy_tech(t, "frappe") and logic.buy_tech(t, "frappe") and logic.tech_level(t, "frappe") == 1 and int(t.research) == 0, "Frappe affûtée étudiée")
+	_check(int(t.stats.techs_bought) == 1 and logic.tech_requirements_met(t, "precision"), "déblocage de la technologie suivante")
+	_check(not logic.tech_requirements_met(t, "execution") and logic.tech_lock_reason(t, "execution") != "", "verrou de Renaissance lisible")
+	t.stats.prestiges = 1
+	t.techs["fureur"] = 2
+	_check(logic.tech_requirements_met(t, "execution"), "Exécution parfaite débloquée")
+	t.techs["singularite"] = 1
+	_check(_near(logic.shards_multiplier(t), 1.10) and _near(logic.power_capacity(t), 6.0) and _near(logic.machine_power_multiplier(t), 1.20), "Singularité : fusion +20 % et +10 % d'éclats")
+	# Sceaux.
+	var q := _fresh(0.0)
+	_check(not logic.can_buy_seal(q, "voie_destruction") and logic.seal_lock_reason(q, "voie_destruction") != "", "sceau verrouillé sans Renaissance")
+	q.stats.prestiges = 1
+	q.stardust = 3
+	_check(logic.can_buy_seal(q, "voie_destruction") and logic.buy_seal(q, "voie_destruction"), "Voie de la Destruction gravée")
+	_check(logic.seal_level(q, "voie_destruction") == 1 and int(q.stardust) == 0 and logic.seal_cost(q, "voie_destruction") == 6, "coût suivant du sceau")
+	_check(_near(logic.pickaxe_damage(q), 12.5), "sceau Destruction : +25 % de dégâts du pic")
+	_check(not logic.seal_requirements_met(q, "cartographie"), "Cartes éternelles demande 3 Renaissances")
+	q.stats.prestiges = 3
+	q.stardust = 15
+	_check(logic.buy_seal(q, "cartographie") and logic.seal_level(q, "cartographie") == 1, "Cartes éternelles gravées")
+
+
+func _test_prestige_persistence() -> void:
+	print("• Renaissance enrichie")
+	var s := _fresh(0.0)
+	s.stats.prestiges = 2
+	s.run_shards_earned = logic.prestige_threshold(s)
+	s.machines["drill"] = 2
+	s.techs["frappe"] = 2
+	s.research = 77
+	s.cores = 9
+	s.seals["cartographie"] = 1
+	s.biomes_unlocked[1] = true
+	s.depths_unlocked[0][1] = true
+	s.current_depth = 1
+	s.collection["aube_0_0"] = 3
+	s.collection_completed["0:0"] = true
+	s.relics["plume"] = 2
+	s.constellations.clarte = 1
+	s.active_event = {"id": "filon_riche", "ends_at": 9999.0}
+	var reward: int = logic.prestige(s)
+	_check(reward > 0 and int(s.stats.prestiges) == 3, "Renaissance effectuée")
+	_check(int(s.machines.drill) == 2 and int(s.techs.frappe) == 2 and int(s.research) == 77 and int(s.cores) == 9, "empire, technologies, savoir et noyaux conservés")
+	_check(int(s.seals.cartographie) == 1 and int(s.collection["aube_0_0"]) == 3 and bool(s.collection_completed.get("0:0", false)), "sceaux et codex conservés")
+	_check(logic.relic_level(s, "plume") == 2 and int(s.constellations.clarte) == 1, "reliques et constellations conservées")
+	_check(s.biomes_unlocked == [true, false, false, false, false, false] and int(s.current_biome) == 0 and int(s.current_depth) == 0, "sanctuaires remis à zéro")
+	_check(s.active_event is Dictionary and s.active_event.is_empty() and _near(float(s.fever_end), 0.0), "événement et Ruée réinitialisés")
+	_check(bool(s.depths_unlocked[0][1]) and int(s.block.depth) == 0 and String(s.block.kind) == "normal", "Cartes éternelles conservent les profondeurs")
+	var s2 := _fresh(0.0)
+	s2.run_shards_earned = logic.prestige_threshold(s2)
+	s2.depths_unlocked[0][1] = true
+	s2.current_depth = 1
+	logic.prestige(s2)
+	_check(not bool(s2.depths_unlocked[0][1]) and int(s2.current_depth) == 0, "sans cartographie, les profondeurs se referment")
+
+
+func _test_events() -> void:
+	print("• Événements miniers")
+	var s := _fresh(0.0)
+	s.stats.blocks_broken = 6
+	var er := RandomNumberGenerator.new()
+	er.seed = 42
+	var started := ""
+	for i in 200:
+		s.event_cooldown_until = 0.0
+		s.active_event = {}
+		var evd := {}
+		logic._maybe_start_event(s, 1000.0, er, evd)
+		if String(evd.get("event_started", "")) != "":
+			started = String(evd.event_started)
+			break
+	_check(started != "" and int(s.stats.events_experienced) >= 1, "un événement minier peut démarrer")
+	var active: Dictionary = logic.active_event(s, 1000.0)
+	_check(not active.is_empty() and String(active.id) == started, "événement actif lisible")
+	var end_t := float(s.active_event.ends_at)
+	_check(logic.active_event(s, end_t + 0.1).is_empty(), "événement terminé après sa durée")
+	var evs := _fresh(0.0)
+	evs.stats.blocks_broken = 2
+	var evd2 := {}
+	logic._maybe_start_event(evs, 1000.0, er, evd2)
+	_check(evd2.is_empty(), "pas d'événement avant 6 blocs brisés")
+	# Effet d'un événement sur les éclats.
+	var a := _fresh(0.0)
+	a.block = logic._make_block(0, "normal", 0, 0)
+	a.block.hp = 1.0
+	a.active_event = {"id": "filon_riche", "ends_at": 2000.0}
+	_check(_near(logic.event_shard_multiplier(a, 1000.0), 1.75), "Veine dorée : +75 % d'éclats")
+	var b := _fresh(0.0)
+	b.block = logic._make_block(0, "normal", 0, 0)
+	b.block.hp = 1.0
+	var ra := RandomNumberGenerator.new()
+	ra.seed = 5
+	var rb := RandomNumberGenerator.new()
+	rb.seed = 5
+	var eva: Dictionary = logic.tap(a, 1000.0, ra)
+	var evb: Dictionary = logic.tap(b, 1000.0, rb)
+	_check(int(eva.break_shards) > int(evb.break_shards), "une fracture rapporte plus pendant un événement")
+	a.active_event = {"id": "surcharge_machines", "ends_at": 2000.0}
+	_check(_near(logic.event_speed_multiplier(a, 1000.0), 1.6) and _near(logic.event_research_multiplier(a, 1000.0), 1.3), "Surcharge : cadence et savoir renforcés")
+	a.active_event = {"id": "faille_instable", "ends_at": 2000.0}
+	_check(_near(logic.event_core_multiplier(a, 1000.0), 1.5) and logic.rare_chance(a, 0, 1000.0) > logic.rare_chance(a, 0, -1.0), "Faille instable : noyaux et minerais rares")
+	# Pluie d'étoiles : noyau garanti par fracture.
+	var n := _fresh(0.0)
+	n.block = logic._make_block(0, "normal", 0, 0)
+	n.block.hp = 1.0
+	n.active_event = {"id": "nova_pluie", "ends_at": 2000.0}
+	var rn := RandomNumberGenerator.new()
+	rn.seed = 9
+	var evn: Dictionary = logic.tap(n, 1000.0, rn)
+	_check(evn.broke and int(evn.cores_gained) >= 1 and int(n.cores) >= 1, "Pluie d'étoiles : +1 noyau par fracture")
+	# Les événements ne bloquent jamais les coups.
+	var before_taps := int(n.stats.taps)
+	logic.tap(n, 1002.0, rn)
+	_check(int(n.stats.taps) == before_taps + 1, "un événement n'interrompt pas les coups")
+
+
+func _test_milestones_and_achievements() -> void:
+	print("• Chroniques et exploits")
+	var s := _fresh(0.0)
+	var m1 := GameData.milestone("m_first_depth")
+	_check(not logic.is_milestone_claimable(s, m1) and logic.milestone_value(s, m1) == 1, "première chronique non disponible au départ")
+	s.shards = 1200
+	logic.unlock_depth(s, 0, 1)
+	_check(logic.milestone_value(s, m1) == 2 and logic.is_milestone_claimable(s, m1) and logic.claimable_milestones(s) >= 1, "chronique prête après une profondeur débloquée")
+	var c0 := int(s.crystals)
+	var r0 := int(s.research)
+	_check(logic.claim_milestone(s, "m_first_depth"), "chronique réclamée")
+	_check(int(s.crystals) == c0 + 2 and int(s.research) == r0 + 10 and int(s.stats.milestones_claimed) == 1, "récompenses de chronique créditées")
+	_check(not logic.claim_milestone(s, "m_first_depth"), "pas de double réclamation de chronique")
+	var a := _fresh(0.0)
+	a.stats.legendary_bosses = 1
+	var ach := GameData.achievement("legendary_1")
+	_check(logic.is_achievement_claimable(a, ach), "exploit de gardien légendaire prêt")
+	var ac := int(a.crystals)
+	var aco := int(a.cores)
+	_check(logic.claim_achievement(a, "legendary_1") and int(a.crystals) == ac + 6 and int(a.cores) == aco + 2, "exploit crédite cristaux et noyaux")
+	var t := _fresh(0.0)
+	t.techs["frappe"] = 2
+	t.techs["triage"] = 1
+	_check(logic.achievement_value(t, GameData.achievement("tech_3")) == 3 and logic.is_achievement_claimable(t, GameData.achievement("tech_3")), "exploit technologies basé sur les niveaux étudiés")
+	t.seals["voie_destruction"] = 1
+	_check(logic.achievement_value(t, GameData.achievement("seal_1")) == 1 and logic.is_achievement_claimable(t, GameData.achievement("seal_1")), "exploit sceaux basé sur les sceaux gravés")
+
+
+func _test_offline_empire() -> void:
+	print("• Hors-ligne de l'empire")
+	var s := _fresh(1000.0)
+	s.machines["extractor"] = 1
+	s.machines["drone"] = 1
+	s.machines["refinery"] = 1
+	_check(logic.automation_active(s) and logic.offline_sps(s) > 0.0, "extracteur seul active la production hors-ligne")
+	var rate: float = logic.offline_sps(s)
+	var rrate: float = logic.offline_research_s(s)
+	var crate: float = logic.offline_cores_s(s)
+	_check(rrate > 0.0 and crate > 0.0, "drones et raffinerie produisent hors-ligne")
+	var off: Dictionary = logic.apply_offline(s, 4600.0)
+	_check(int(off.seconds) == 3600 and int(off.shards) == int(floor(rate * 3600.0)), "éclats hors-ligne = taux × durée")
+	_check(int(off.research) == int(floor(rrate * 3600.0)) and int(off.research) > 0, "savoir hors-ligne crédité")
+	_check(int(off.cores) == int(floor(crate * 3600.0)) and int(off.cores) >= 1, "noyaux hors-ligne crédités")
+	_check(int(s.research) == int(off.research) and int(s.cores) == int(off.cores) and int(s.shards) == int(off.shards), "monnaies hors-ligne ajoutées à l'état")
+	s.last_seen = 0.0
+	var off2: Dictionary = logic.apply_offline(s, 30.0 * 3600.0)
+	_check(int(off2.seconds) == 12 * 3600 and int(off2.cap_seconds) == 12 * 3600, "plafond hors-ligne de 12 h")
+	s.techs["autonomie"] = 2
+	_check(logic.offline_cap_seconds(s) == 14 * 3600, "Autonomie complète ajoute 2 h de plafond")
+	s.last_seen = 0.0
+	var off3: Dictionary = logic.apply_offline(s, 30.0 * 3600.0)
+	_check(int(off3.seconds) == 14 * 3600, "plafond étendu appliqué")
+	s.last_seen = 100000.0
+	var zero: Dictionary = logic.apply_offline(s, 100030.0)
+	_check(int(zero.shards) == 0 and int(zero.research) == 0 and int(zero.cores) == 0 and int(zero.seconds) == 0, "moins d'une minute : aucun butin")
+	s.last_seen = 100000.0
+	var lim: Dictionary = logic.apply_offline(s, 100000.0 + 5.0 * 3600.0, 3600)
+	_check(int(lim.seconds) == 3600, "plafond explicite respecté")
+	var p := _fresh(0.0)
+	p.machines["extractor"] = 1
+	var base: float = logic.offline_sps(p)
+	p.relics["primordial"] = 1
+	_check(logic.offline_sps(p) > base, "Éclat Primordial augmente le hors-ligne")
+	var base2: float = logic.offline_sps(p)
+	p.seals["voie_automatisation"] = 1
+	_check(logic.offline_sps(p) > base2, "Voie de l'Automatisation augmente le hors-ligne")
+	var no := _fresh(0.0)
+	no.crystals = 0
+	no.machines["extractor"] = 1
+	no.stats.blocks_broken = 0
+	_check(logic.apply_offline(no, 5000.0).shards > 0, "extracteur seul suffit au butin hors-ligne")
+
+
+func _test_migration_v2() -> void:
+	print("• Migration v1 → v2")
+	var old := {
+		"version": 1, "shards": 123, "crystals": 7, "stardust": 2, "current_biome": 1,
+		"biomes_unlocked": [true, true, false, false, false],
+		"upgrades": {"pickaxe": 4, "resonance": 1, "sentinel": 2, "fortune": 1},
+		"relics": {"plume": 2},
+		"stats": {"blocks_broken": 12, "prestiges": 1},
+		"block": {"biome": 1, "kind": "normal", "name": "Jade vivante", "hp": 40.0, "max_hp": 75.0, "reward": 42.0, "cycle": 8}
+	}
+	var s: Dictionary = logic.sanitize_state(old)
+	_check(int(s.version) == DataScript.SAVE_VERSION, "sauvegarde marquée version 2")
+	_check(int(s.shards) == 123 and int(s.crystals) == 7 and int(s.stardust) == 2, "anciennes monnaies conservées")
+	_check(logic.upgrade_level(s, "pickaxe") == 4 and logic.upgrade_level(s, "sentinel") == 2 and logic.relic_level(s, "plume") == 2, "anciens acquis conservés")
+	_check(s.biomes_unlocked.size() == 6 and bool(s.biomes_unlocked[1]) and not bool(s.biomes_unlocked[5]), "biomes complétés à 6 sans perdre Jade")
+	_check(int(s.research) == 0 and int(s.cores) == 0 and logic.machines_total(s) == 0 and logic.techs_total(s) == 0 and logic.seals_owned_total(s) == 0, "nouveaux champs initialisés par défaut")
+	_check(s.depths_unlocked.size() == 6 and s.depths_unlocked[0].size() == 3 and int(s.current_depth) == 0, "profondeurs initialisées")
+	_check(int(s.block.biome) == 1 and int(s.block.depth) == 0 and s.block.kind == "normal" and _near(float(s.block.hp), 40.0), "bloc en cours conservé")
+	_check(s.collection is Dictionary and s.collection.is_empty() and s.milestones_claimed is Dictionary, "codex et chroniques prêts")
+	var cur := _fresh(0.0)
+	cur.stats.prestiges = 2
+	cur.machines["drill"] = 3
+	cur.techs["frappe"] = 2
+	cur.techs["singularite"] = 1
+	cur.seals["eveil_faille"] = 1
+	cur.cores = 7
+	cur.research = 55
+	cur.collection["aube_0_0"] = 2
+	cur.collection_completed["0:0"] = true
+	cur.milestones_claimed["m_rare"] = true
+	cur.active_event = {"id": "filon_riche", "ends_at": 5000.0}
+	cur.biomes_unlocked[5] = true
+	cur.depths_unlocked[5][1] = true
+	cur.current_biome = 5
+	cur.current_depth = 1
+	cur.block_serial = 20
+	cur.block = logic._make_block(5, "boss", 3, 1, true)
+	var parsed = JSON.parse_string(JSON.stringify(cur))
+	var s2: Dictionary = logic.sanitize_state(parsed)
+	_check(int(s2.machines.drill) == 3 and int(s2.techs.frappe) == 2 and int(s2.techs.singularite) == 1 and int(s2.seals.eveil_faille) == 1, "nouveaux acquis relus après JSON")
+	_check(int(s2.cores) == 7 and int(s2.research) == 55 and int(s2.collection["aube_0_0"]) == 2 and bool(s2.collection_completed.get("0:0", false)), "codex et monnaies relus après JSON")
+	_check(bool(s2.biomes_unlocked[5]) and bool(s2.depths_unlocked[5][1]) and int(s2.current_biome) == 5 and int(s2.current_depth) == 1, "Faille et profondeur conservées")
+	_check(s2.block.kind == "boss" and bool(s2.block.legendary) and int(s2.block.depth) == 1 and int(s2.block.phases) == 3, "gardien légendaire conservé")
+	_check(String(s2.active_event.id) == "filon_riche" and bool(s2.milestones_claimed.get("m_rare", false)), "événement et chroniques relus")
+	var no_seal: Dictionary = parsed.duplicate(true)
+	no_seal["seals"] = {}
+	var s3: Dictionary = logic.sanitize_state(no_seal)
+	_check(not bool(s3.biomes_unlocked[5]) and int(s3.current_biome) == 0, "Faille retirée si le sceau manque")
 
 
 func _test_balance_progression() -> void:

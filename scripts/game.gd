@@ -147,7 +147,7 @@ func _load_game() -> void:
 		var prepared: Dictionary = apply_loaded_state(raw, t, today(), yesterday(), logic)
 		state = prepared.get("state", {})
 		pending_offline = prepared.get("offline", {})
-		if int(pending_offline.get("shards", 0)) > 0:
+		if int(pending_offline.get("shards", 0)) > 0 or int(pending_offline.get("research", 0)) > 0 or int(pending_offline.get("cores", 0)) > 0:
 			_dirty = true
 	persist()
 
@@ -212,7 +212,7 @@ func _notification(what: int) -> void:
 			if check_day_change():
 				pass
 			var info: Dictionary = logic.apply_offline(state, now())
-			if int(info.get("shards", 0)) > 0:
+			if int(info.get("shards", 0)) > 0 or int(info.get("research", 0)) > 0 or int(info.get("cores", 0)) > 0:
 				pending_offline = info
 				_dirty = true
 				persist()
@@ -331,6 +331,54 @@ func unlock_biome(idx: int) -> bool:
 
 func travel_biome(idx: int) -> bool:
 	if logic.travel_biome(state, idx):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func buy_machine(id: String) -> bool:
+	if logic.buy_machine(state, id):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func buy_tech(id: String) -> bool:
+	if logic.buy_tech(state, id):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func buy_seal(id: String) -> bool:
+	if logic.buy_seal(state, id):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func unlock_depth(biome_idx: int, depth_idx: int) -> bool:
+	if logic.unlock_depth(state, biome_idx, depth_idx):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func travel_depth(biome_idx: int, depth_idx: int) -> bool:
+	if logic.travel_depth(state, biome_idx, depth_idx):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func claim_milestone(id: String) -> bool:
+	if logic.claim_milestone(state, id):
 		_mark_changed()
 		persist()
 		return true
