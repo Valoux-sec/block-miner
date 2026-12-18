@@ -9,5 +9,9 @@
 build/
 export_credentials.cfg
 
+# Secrets locaux d'export Android et projet Gradle généré
+keystore/
+android/
+
 # Matériel d'analyse de l'XAPK source (non livré)
 analysis/
