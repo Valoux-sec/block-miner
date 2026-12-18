@@ -4,23 +4,31 @@ Captures réelles du jeu en portrait 1080 × 1920, générées hors écran par `
 
 | Fichier | Écran contrôlé |
 | --- | --- |
-| `01_mine_hud.png` | HUD Mine : marque, 3 monnaies, Sanctuaires, Rituel du jour, cristal, combo, Ruée, Sentinelle, barre d'onglets |
+| `01_mine_hud.png` | HUD Mine : marque, 3 monnaies, Sanctuaires, Rituel du jour, recommandation contextuelle, cristal, combo, Ruée, Sentinelle, barre d'onglets |
+| `01b_mine_point_faible.png` | Mine : gardien de l'Aube avec pastille de phase et label `✦ POINT FAIBLE · ×1,6 ✦` |
 | `02_forge.png` | Onglet Forge et palier d'aurore |
 | `02b_forge_toast.png` | Toast de découverte sur un panneau : bandeau opaque au-dessus des onglets, sans masquer le titre |
-| `03_empire_machines.png` | Empire, sous-onglet Installations |
+| `03_empire_machines.png` | Empire, sous-onglet Installations (modes et module d'optimisation) |
 | `05_empire_techs.png` | Empire, sous-onglet Technologies |
 | `05b_empire_eternite.png` | Empire, sous-onglet Éternité : Forge primordiale (puits de Noyaux et de Savoir) |
+| `05c_empire_specialisations.png` | Empire, sous-onglet Éternité : spécialisations éternelles (4 branches) |
+| `06b_empire_atelier.png` | Empire, sous-onglet Atelier : stock de minerais par catégorie et kits de modules |
+| `06c_empire_atelier_recettes.png` | Empire, sous-onglet Atelier : recettes de raffinage (Fonte d'éclats, Concentration de savoir, Cristallisation) |
 | `08_relics.png` | Reliques, sous-onglet Reliques |
 | `09_relics_bas.png` | Reliques verrouillées et relique de la Faille |
 | `10_collection.png` | Reliques, sous-onglet Collection (codex des minerais) |
 | `12_collection_faille.png` | Codex : Cœur de Nova et Faille verrouillée |
 | `13_stars.png` | Étoiles : Renaissance et Renaissance assistée (active, seuil 150 %) |
+| `13b_stars_doctrines.png` | Étoiles : doctrines de l'Empire (4 doctrines, active/choisie, retour au cycle neutre) |
 | `14_stars_sceaux.png` | Étoiles : sceaux d'éternité |
 | `15_stars_sceaux_bas.png` | Étoiles : bas des sceaux et puits de poussière stellaire verrouillé |
 | `15b_stars_puits.png` | Étoiles : puits de poussière stellaire ouvert (sceaux et constellations complets) |
 | `15c_renaissance_assistee.png` | Mine : modale de confirmation de la Renaissance assistée au seuil atteint (Plus tard / Renaître) |
-| `16_quests.png` | Défis : rituel du jour et quêtes |
+| `16_quests.png` | Défis : tableau de bord de progression, rituel du jour et quêtes |
 | `16b_quests_rendement.png` | Défis : défi de rendement répétable (Moisson de l'ère, palier suivant Cadence hors-ligne) |
+| `16c_quests_expeditions.png` | Défis : panneau Expéditions de la Faille déverrouillées (victoires, accès aux difficultés) |
+| `16d_expedition_modale.png` | Modale d'expédition : choix de la difficulté et des récompenses |
+| `16e_expedition_salle.png` | Expédition en cours : salle, action « Frapper la salle » et journal |
 | `17_quests_chroniques.png` | Défis : chroniques de l'empire |
 | `18_quests_exploits.png` | Défis : exploits |
 | `19_biomes_haut.png` | Modale Sanctuaires & Profondeurs (haut) |
@@ -40,4 +48,4 @@ godot --path . res://scenes/capture.tscn
 BM_CAPTURE_DIR=/chemin/sortie godot --path . res://scenes/capture.tscn
 ```
 
-Le script `scripts/tests/capture.gd` produit 31 images : les 25 ci-dessus, plus 6 autres vues (bas des installations, branche Énergie, Ambre du codex, profondeurs de l'Aube, zones sûres sur Empire et Défis).
+Le script `scripts/tests/capture.gd` produit 39 images : les 33 ci-dessus, plus 6 autres vues de contrôle (bas des installations, branche Énergie, Ambre du codex, profondeurs de l'Aube, zones sûres sur Empire et Défis). Les 8 captures V3 (`01b`, `05c`, `06b`, `06c`, `13b`, `16c`, `16d`, `16e`) ont été ajoutées pour cette refonte ; elles supposent un écran de 1080 × 1920 et ne remplacent pas une vérification sur appareil réel.

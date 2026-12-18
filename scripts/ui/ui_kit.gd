@@ -25,7 +25,7 @@ const COL_PANEL := Color(0.035, 0.062, 0.13, 0.97)
 ## Cible tactile minimale : 48 dp sur les écrans mobiles 720p/1080p (2× à 3×).
 const TOUCH_MIN := 144.0
 ## Géométrie de base de l'écran de jeu (1080×1920).
-const HUD_HEIGHT := 444.0
+const HUD_HEIGHT := 494.0
 const NAV_HEIGHT := 176.0
 ## Repères de disposition de la scène de minage.
 const MINE_BANNER_BOTTOM := 156.0

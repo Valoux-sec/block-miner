@@ -4,7 +4,7 @@ extends RefCounted
 ## Tous les contenus (textes, biomes, reliques, défis) sont originaux.
 
 const GAME_TITLE := "Block Miner"
-const SAVE_VERSION := 2
+const SAVE_VERSION := 3
 
 const BASE_BLOCK_HP := 30.0
 const BASE_BLOCK_REWARD := 12.0
@@ -588,6 +588,139 @@ const MILESTONES := [
 	{"id": "m_empire", "name": "Empereur mineur", "desc": "Atteindre 30 niveaux de technologies.", "stat": "techs_bought", "target": 30, "reward": {"stardust": 6, "crystals": 8}, "icon": "trophy", "color": "#FFE6A8"},
 ]
 
+# ---------------------------------------------------------------------------
+# V3 — Doctrines, atelier de raffinage, modes de machines, biomes, expéditions
+# ---------------------------------------------------------------------------
+
+const DOCTRINES := [
+	{"id": "destructeur", "name": "Doctrine du Destructeur", "short": "Destructeur", "icon": "pickaxe", "color": "#FF9E7A",
+		"desc": "Pic, critiques, combo et gardiens.", "bonus": "+25 % dégâts du pic, +5 % critique", "malus": "Machines -15 %",
+		"damage_mult": 1.25, "crit_add": 0.05, "machine_mult": 0.85},
+	{"id": "industriel", "name": "Doctrine de l'Industriel", "short": "Industriel", "icon": "drill", "color": "#A78BFA",
+		"desc": "Machines, énergie, automatisation et hors-ligne.", "bonus": "Machines +25 %, énergie +15 %, hors-ligne +15 %", "malus": "Dégâts du pic -15 %",
+		"machine_mult": 1.25, "power_cap_mult": 1.15, "offline_mult": 1.15, "damage_mult": 0.85},
+	{"id": "prospecteur", "name": "Doctrine du Prospecteur", "short": "Prospecteur", "icon": "boussole", "color": "#71F5B4",
+		"desc": "Minerais rares, découvertes, Codex et expéditions.", "bonus": "Rare +5 %, veines +1,5 %, cristaux et expéditions +20 %", "malus": "Éclats -8 %",
+		"rare_add": 0.05, "vein_add": 0.015, "crystal_mult": 1.20, "expedition_mult": 1.20, "shard_mult": 0.92},
+	{"id": "alchimiste", "name": "Doctrine de l'Alchimiste", "short": "Alchimiste", "icon": "refinery", "color": "#FFD36A",
+		"desc": "Transformation, raffinage et optimisation économique.", "bonus": "Rendement de raffinage +35 %, coûts -15 %, éclats +5 %", "malus": "Dégâts du pic -10 %",
+		"refine_yield": 1.35, "refine_cost_mult": 0.85, "shard_mult": 1.05, "damage_mult": 0.90},
+]
+
+const ORE_CATEGORIES := [
+	{"id": "commun", "name": "Cristaux communs", "color": "#5FF3E0"},
+	{"id": "rare", "name": "Minerais rares", "color": "#FFD36A"},
+	{"id": "energetique", "name": "Minéraux énergétiques", "color": "#6DB5FF"},
+	{"id": "industriel", "name": "Minerais industriels", "color": "#FFB05C"},
+	{"id": "primordial", "name": "Ressources primordiales", "color": "#FF7D8A"},
+	{"id": "exceptionnel", "name": "Matériaux exceptionnels", "color": "#FFE6A8"},
+]
+
+const REFINERY_RECIPES := [
+	{"id": "eclats", "name": "Fonte d'éclats", "icon": "shard", "color": "#FFD36A", "out": "shards", "unlock": "start",
+		"desc": "Fond des cristaux communs en éclats immédiats.", "cost": {"commun": 12}},
+	{"id": "savoir", "name": "Concentration de savoir", "icon": "book", "color": "#5FF3E0", "out": "research", "unlock": "rare",
+		"desc": "Distille un minerai rare avec des cristaux communs pour produire du Savoir.", "cost": {"commun": 8, "rare": 1}},
+	{"id": "cristal", "name": "Cristallisation", "icon": "crystal", "color": "#C5B4FF", "out": "crystal", "unlock": "energetique",
+		"desc": "Condense des minéraux énergétiques en un cristal d'affinage.", "cost": {"commun": 18, "energetique": 3}},
+	{"id": "module", "name": "Module d'optimisation", "icon": "gear", "color": "#FF9E7A", "out": "module", "unlock": "machines",
+		"desc": "Assemble un module à installer sur une machine (+15 % rendement, -10 % énergie).", "cost": {"commun": 16, "energetique": 4, "rare": 2}},
+	{"id": "primordiale", "name": "Distillation primordiale", "icon": "star", "color": "#FFE6A8", "out": "stardust", "unlock": "faille",
+		"desc": "Transforme les matériaux de la Faille en poussière stellaire.", "cost": {"rare": 6, "primordial": 4, "exceptionnel": 1}},
+]
+
+const MACHINE_MODULES := [
+	{"id": "optimisation", "name": "Module d'optimisation", "icon": "gear", "color": "#5FF3E0",
+		"desc": "+15 % de rendement de la machine et -10 % de consommation d'énergie.", "output_mult": 1.15, "power_mult": 0.90},
+]
+
+const MACHINE_MODES := {
+	"drill": [
+		{"id": "perforation", "name": "Perforation", "desc": "+25 % contre les blocs ordinaires, -25 % contre les gardiens.", "damage_mult": 1.25, "boss_mult": 0.75},
+		{"id": "brise_armure", "name": "Brise-armure", "desc": "Ignore la moitié de l'armure des blocs en frappe automatique.", "armor_ignore": 0.5},
+		{"id": "surcharge", "name": "Surcharge", "desc": "+35 % de dégâts, mais +30 % de consommation d'énergie.", "damage_mult": 1.35, "power_mult": 1.30},
+	],
+	"extractor": [
+		{"id": "rendement", "name": "Rendement", "desc": "+20 % de production d'éclats.", "pps_mult": 1.20},
+		{"id": "prospection", "name": "Prospection", "desc": "-10 % de production, +2 % de chance de minerai rare.", "pps_mult": 0.90, "rare_add": 0.02},
+		{"id": "profondeur", "name": "Profondeur", "desc": "+40 % en profondeur, -15 % en surface.", "pps_depth": 1.40, "pps_surface": 0.85},
+	],
+	"conveyor": [
+		{"id": "rapide", "name": "Transport rapide", "desc": "+50 % aux bonus d'éclats par fracture du convoyeur.", "break_bonus_mult": 1.50},
+		{"id": "tri", "name": "Tri", "desc": "+25 % de minerais récoltés sur les fractures.", "ore_mult": 1.25},
+		{"id": "optimisation", "name": "Optimisation", "desc": "+10 % de rendement de l'Extracteur.", "extractor_mult": 1.10},
+	],
+	"refinery": [
+		{"id": "noyaux", "name": "Noyaux", "desc": "+25 % de Noyaux, +15 % de consommation d'énergie.", "cps_mult": 1.25, "power_mult": 1.15},
+		{"id": "rendement", "name": "Rendement", "desc": "+5 % de Noyaux, -25 % de consommation d'énergie.", "cps_mult": 1.05, "power_mult": 0.75},
+		{"id": "specialise", "name": "Spécialisé", "desc": "+15 % de Noyaux et +10 % de rendement des recettes de l'atelier.", "cps_mult": 1.15, "refine_yield": 1.10},
+	],
+	"drone": [
+		{"id": "recherche", "name": "Recherche", "desc": "+25 % de Savoir, +10 % de consommation d'énergie.", "rps_mult": 1.25, "power_mult": 1.10},
+		{"id": "prospection", "name": "Prospection", "desc": "-10 % de Savoir, +2 % de chance de minerai rare.", "rps_mult": 0.90, "rare_add": 0.02},
+		{"id": "exploration", "name": "Exploration", "desc": "+15 % aux récompenses d'expédition.", "expedition_mult": 0.15},
+	],
+	"reactor": [
+		{"id": "capacite", "name": "Capacité", "desc": "+15 % de capacité énergétique.", "capacity_mult": 1.15},
+		{"id": "rendement", "name": "Rendement", "desc": "-12 % de consommation d'énergie globale.", "global_demand_mult": 0.88},
+		{"id": "surcharge", "name": "Surcharge", "desc": "+25 % de capacité, +8 % de consommation globale.", "capacity_mult": 1.25, "global_demand_mult": 1.08},
+	],
+}
+
+const BIOME_PASSIVES := [
+	{"id": "aube", "name": "Résonance solaire", "desc": "Minerais +15 %. En profondeur : +3 % de critique et +10 % de dégâts critiques (instables)."},
+	{"id": "jade", "name": "Sève de jade", "desc": "Minerais +25 % et Savoir des fractures +15 % (+5 % par profondeur)."},
+	{"id": "saphir", "name": "Marée céleste", "desc": "Le rendement des machines oscille de ±8 % (+2 % par profondeur) au rythme de la marée."},
+	{"id": "ambre", "name": "Chaleur de forge", "desc": "Machines +12 % (+4 % par profondeur), mais consommation d'énergie +8 %."},
+	{"id": "nova", "name": "Vulnérabilité stellaire", "desc": "Fenêtres de 3,5 s toutes les 10 s : dégâts du pic +15 % (+5 % par profondeur)."},
+	{"id": "faille", "name": "Évolution primordiale", "desc": "Chaque frappe sur un filon augmente les dégâts de +4 % (max +20 %). Minerais +30 %."},
+]
+
+const EXPEDITION_DIFFICULTIES := [
+	{"id": "exploration", "name": "Exploration", "desc": "Découverte de la Faille, cinq salles, risque faible.", "rooms": 5, "hp_mult": 1.0, "reward_mult": 1.0, "unlock_wins": 0, "cores": 2, "research": 20, "crystals": 1, "stardust": 0, "module_kits": 0},
+	{"id": "descente", "name": "Descente profonde", "desc": "Six salles, gardiens plus résistants, butin renforcé.", "rooms": 6, "hp_mult": 1.4, "reward_mult": 1.5, "unlock_wins": 1, "cores": 3, "research": 35, "crystals": 2, "stardust": 0, "module_kits": 0},
+	{"id": "instabilite", "name": "Instabilité", "desc": "Sept salles, deux choix de bonus, matériaux primordiaux.", "rooms": 7, "hp_mult": 1.9, "reward_mult": 2.2, "unlock_wins": 3, "cores": 5, "research": 55, "crystals": 3, "stardust": 1, "module_kits": 1},
+	{"id": "cataclysme", "name": "Cataclysme", "desc": "Huit salles, deux choix de bonus, gardiens enchaînés.", "rooms": 8, "hp_mult": 2.6, "reward_mult": 3.2, "unlock_wins": 6, "cores": 8, "research": 90, "crystals": 4, "stardust": 2, "module_kits": 1},
+	{"id": "origine", "name": "Origine", "desc": "Dix salles, l'épreuve ultime de la Faille.", "rooms": 10, "hp_mult": 3.6, "reward_mult": 4.8, "unlock_wins": 10, "cores": 12, "research": 140, "crystals": 6, "stardust": 3, "module_kits": 2},
+]
+
+const EXPEDITION_ROOMS := {
+	5: ["extraction", "event", "guardian", "reward", "boss"],
+	6: ["extraction", "event", "guardian", "reward", "extraction", "boss"],
+	7: ["extraction", "event", "guardian", "reward", "extraction", "guardian", "boss"],
+	8: ["extraction", "event", "guardian", "reward", "extraction", "guardian", "reward", "boss"],
+	10: ["extraction", "event", "guardian", "reward", "extraction", "event", "guardian", "reward", "guardian", "boss"],
+}
+
+const EXPEDITION_BUFFS := [
+	{"id": "pic", "name": "Pic surpuissant", "desc": "+60 % de dégâts du pic pendant l'expédition.", "icon": "pickaxe", "color": "#FF9E7A"},
+	{"id": "crit", "name": "Faille critique", "desc": "+15 % de chance critique et +0,5 au multiplicateur critique.", "icon": "star", "color": "#FFD36A"},
+	{"id": "gardien", "name": "Brise-gardien", "desc": "+35 % de dégâts contre les gardiens et le boss.", "icon": "crown", "color": "#C5B4FF"},
+	{"id": "butin", "name": "Sac sans fond", "desc": "+30 % aux récompenses de l'expédition.", "icon": "gem", "color": "#71F5B4"},
+	{"id": "soin", "name": "Armure de sable", "desc": "-15 % de PV des gardiens et du boss.", "icon": "seal", "color": "#6DB5FF"},
+	{"id": "elan", "name": "Élan de la Faille", "desc": "+15 % de dégâts par exemplaire, cumulable.", "icon": "bolt", "color": "#FFE6A8"},
+]
+
+const EXPEDITION_ROOM_NAMES := {
+	"extraction": ["Galerie effondrée", "Veine vive", "Chambre de forage", "Couloir de lave"],
+	"event": ["Souffle instable", "Écho de la Faille", "Courant primordial", "Salle scellée"],
+	"guardian": ["Antre du gardien", "Sentinelle de pierre", "Gardien mineur"],
+	"reward": ["Trésor de salle", "Autel des bonus"],
+	"boss": ["Cœur de l'expédition", "Trône du colosse"],
+}
+
+const ETERNAL_SPECS := [
+	{"id": "origine", "name": "Origine", "icon": "sun", "color": "#FFD36A", "max_level": 3, "cost_cores": 20, "cost_research": 200, "growth": 1.8,
+		"desc": "+6 % d'éclats par niveau."},
+	{"id": "destruction", "name": "Destruction", "icon": "pickaxe", "color": "#FF9E7A", "max_level": 3, "cost_cores": 20, "cost_research": 200, "growth": 1.8,
+		"desc": "+8 % de dégâts du pic, +0,01 de chance critique et +0,10 au multiplicateur critique par niveau."},
+	{"id": "industrie", "name": "Industrie", "icon": "drill", "color": "#A78BFA", "max_level": 3, "cost_cores": 20, "cost_research": 200, "growth": 1.8,
+		"desc": "+8 % de rendement des machines, +5 % de capacité énergétique et +6 % de gain hors-ligne par niveau."},
+	{"id": "exploration", "name": "Exploration", "icon": "boussole", "color": "#71F5B4", "max_level": 3, "cost_cores": 20, "cost_research": 200, "growth": 1.8,
+		"desc": "+1,5 pt de chance rare, +0,3 pt de chance de grande veine, +6 % de cristaux et +8 % de récompenses d'expédition par niveau."},
+]
+const ETERNAL_RESPEC_CORES := 25
+
 const BLESSING_SHARDS := [150, 250, 400, 600, 850, 1200, 2000]
 const BLESSING_CRYSTALS := [1, 1, 2, 2, 3, 3, 5]
 
@@ -740,6 +873,52 @@ static func constellation_cost(def: Dictionary, level: int) -> int:
 
 static func machine(id: String) -> Dictionary:
 	return find_def(MACHINES, id)
+
+
+static func doctrine(id: String) -> Dictionary:
+	return find_def(DOCTRINES, id)
+
+
+static func recipe(id: String) -> Dictionary:
+	return find_def(REFINERY_RECIPES, id)
+
+
+static func module_def(id: String) -> Dictionary:
+	return find_def(MACHINE_MODULES, id)
+
+
+static func machine_mode_def(machine_id: String, mode_id: String) -> Dictionary:
+	var modes = MACHINE_MODES.get(machine_id, [])
+	if modes is Array:
+		for def in modes:
+			if String(def.get("id", "")) == mode_id:
+				return def
+	return {}
+
+
+static func eternal_spec(id: String) -> Dictionary:
+	return find_def(ETERNAL_SPECS, id)
+
+
+static func expedition_difficulty(idx: int) -> Dictionary:
+	return EXPEDITION_DIFFICULTIES[clampi(idx, 0, EXPEDITION_DIFFICULTIES.size() - 1)]
+
+
+static func expedition_buff(id: String) -> Dictionary:
+	return find_def(EXPEDITION_BUFFS, id)
+
+
+static func ore_category(ore_def: Dictionary) -> String:
+	var b := int(ore_def.get("biome", 0))
+	if b == 5:
+		return "exceptionnel" if bool(ore_def.get("rare", false)) else "primordial"
+	if bool(ore_def.get("rare", false)):
+		return "rare"
+	if b in [2, 4]:
+		return "energetique"
+	if b == 3:
+		return "industriel"
+	return "commun"
 
 
 static func tech(id: String) -> Dictionary:

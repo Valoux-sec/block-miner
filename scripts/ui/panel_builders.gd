@@ -439,7 +439,7 @@ static func _machine_preview(state: Dictionary, id: String) -> String:
 	return ""
 
 
-static func build_empire(state: Dictionary, subtab: String, on_machine: Callable, on_tech: Callable, on_switch: Callable, on_eternal: Callable = Callable()) -> Control:
+static func build_empire(state: Dictionary, subtab: String, on_machine: Callable, on_tech: Callable, on_switch: Callable, on_eternal: Callable = Callable(), on_machine_mode: Callable = Callable(), on_install_module: Callable = Callable(), on_refine: Callable = Callable(), on_buy_spec: Callable = Callable(), on_respec: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("EMPIRE MINIER", "Empire", "Construis, étudie et alimente ton empire : bâtis une machine qui produit même quand tu poses le pic.", C_VIOLET)
 	var scroll: ScrollContainer = parts[0]
@@ -452,7 +452,7 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 	var eff := int(round(logic.power_efficiency(state) * 100.0))
 	var eff_col := C_GREEN if eff >= 99 else (C_GOLD if eff >= 70 else C_CORAL)
 	v.add_child(UiKit.make_label("Efficacité des machines : %d %%  •  hors-ligne : %s éclats/s (plafond %d h)" % [eff, GameData.format_decimal(logic.offline_sps(state), 2), int(round(float(logic.offline_cap_seconds(state)) / 3600.0))], 28, eff_col if eff < 99 else C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
-	v.add_child(_subtab_row([["machines", "Installations"], ["techs", "Technologies"], ["eternity", "Éternité"]], subtab, on_switch))
+	v.add_child(_subtab_row([["machines", "Installations"], ["techs", "Technologies"], ["atelier", "Atelier"], ["eternity", "Éternité"]], subtab, on_switch))
 	if subtab == "machines":
 		v.add_child(_section_title("INSTALLATIONS"))
 		for def in GameData.MACHINES:
@@ -480,6 +480,12 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 			head.add_child(UiKit.make_pill("Niv. %d" % lvl, col, 26))
 			info.add_child(UiKit.make_label(String(def.desc), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 			info.add_child(UiKit.make_label(_machine_preview(state, id), 28, col.lightened(0.24), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var cur_mode_id: String = logic.machine_mode(state, id)
+			var cur_mode: Dictionary = GameData.machine_mode_def(id, cur_mode_id)
+			if lvl > 0:
+				info.add_child(UiKit.make_label("Mode · %s : %s" % [String(cur_mode.get("name", "")), String(cur_mode.get("desc", ""))], 26, col.lightened(0.12), "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			if logic.machine_has_module(state, id):
+				info.add_child(UiKit.make_label("Module d'optimisation installé : +15 % rendement, -10 % énergie.", 26, C_GREEN, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 			var action := UiKit.make_col(6)
 			action.custom_minimum_size.x = 214.0
 			action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -490,8 +496,44 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 			btn.disabled = not affordable
 			btn.pressed.connect(on_machine.bind(id))
 			action.add_child(btn)
+			var mode_btn := UiKit.make_button("Mode : %s" % String(cur_mode.get("name", "—")), "secondary", 214.0, 28, UiKit.TOUCH_MIN)
+			mode_btn.accessibility_name = "Mode de %s" % String(def.name)
+			mode_btn.accessibility_description = String(cur_mode.get("desc", ""))
+			mode_btn.set_meta("focus_id", "mode_%s" % id)
+			mode_btn.disabled = lvl <= 0
+			if on_machine_mode.is_valid():
+				mode_btn.pressed.connect(on_machine_mode.bind(id))
+			action.add_child(mode_btn)
+			if logic.machine_has_module(state, id):
+				var mp := UiKit.make_pill("Module installé", C_GREEN, 26)
+				mp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+				action.add_child(mp)
+			else:
+				var kits := int(state.get("module_kits", 0))
+				var mod_btn := UiKit.make_button("Installer module (%d)" % kits, "secondary", 214.0, 28, UiKit.TOUCH_MIN)
+				mod_btn.accessibility_name = "Installer un module sur %s" % String(def.name)
+				mod_btn.set_meta("focus_id", "module_%s" % id)
+				mod_btn.disabled = lvl <= 0 or kits <= 0
+				if on_install_module.is_valid():
+					mod_btn.pressed.connect(on_install_module.bind(id))
+				action.add_child(mod_btn)
 			v.add_child(card)
-		v.add_child(_tip_card("bolt", "Chaque installation consomme de l'énergie. Ajoute des centrales ou améliore le réseau pour éviter le ralenti (minimum 35 %).", C_GOLD))
+		v.add_child(_section_title("BILAN ÉNERGÉTIQUE"))
+		var bd: Array = logic.power_breakdown(state)
+		if bd.is_empty():
+			v.add_child(_tip_card("bolt", "Aucune machine active. Construis une installation pour voir sa consommation détaillée ici.", C_GOLD))
+		else:
+			var bcard := UiKit.make_panel(UiKit.card_box(22, 14))
+			var bcol := UiKit.make_col(6)
+			bcard.add_child(bcol)
+			for row in bd:
+				var pct := int(round(clampf(float(row.share), 0.0, 9.0) * 100.0))
+				var mname := String(GameData.machine_mode_def(String(row.id), String(row.mode)).get("name", String(row.mode)))
+				bcol.add_child(UiKit.make_label("%s Niv. %d · %s — %s énergie (%d %% de la capacité)" % [String(row.name), int(row.level), mname, GameData.format_decimal(float(row.demand), 1), pct], 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var status := "Manque d'énergie : les machines tournent à %d %% de leur puissance." % eff if eff < 99 else "Toutes les machines sont alimentées à 100 %%."
+			bcol.add_child(UiKit.make_label(status, 27, eff_col, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			v.add_child(bcard)
+		v.add_child(_tip_card("bolt", "Chaque installation consomme de l'énergie. Ajoute des centrales, choisis le mode Rendement ou installe des modules pour éviter le ralenti (minimum 35 %).", C_GOLD))
 	elif subtab == "techs":
 		for branch in GameData.TECH_BRANCHES:
 			var branch_id := String(branch.id)
@@ -546,16 +588,157 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 					btn.pressed.connect(on_tech.bind(id))
 					action.add_child(btn)
 				v.add_child(card)
+	elif subtab == "atelier":
+		_append_atelier_section(v, state, on_refine)
 	elif subtab == "eternity":
-		_append_eternity_section(v, state, on_eternal)
+		_append_eternity_section(v, state, on_eternal, on_buy_spec, on_respec)
 	return scroll
+
+
+static func _recipe_out_label(out: String) -> String:
+	match out:
+		"shards": return "éclats"
+		"research": return "Savoir"
+		"crystal": return "cristal"
+		"module": return "kit de module"
+		"stardust": return "poussière stellaire"
+	return out
+
+
+static func _append_atelier_section(v: VBoxContainer, state: Dictionary, on_refine: Callable) -> void:
+	var logic = Game.logic
+	v.add_child(_section_title("STOCK DE MINERAIS", C_TEAL.lightened(0.15)))
+	v.add_child(UiKit.make_label("Le Codex garde tes découvertes ; le stock est consommé par les recettes. Total disponible : %s minerais." % GameData.format_number(logic.ore_stock_total(state)), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	for row_i in 2:
+		var st_row := UiKit.make_row(12)
+		v.add_child(st_row)
+		for col_i in 3:
+			var cat_idx := row_i * 3 + col_i
+			if cat_idx >= GameData.ORE_CATEGORIES.size():
+				break
+			var cat: Dictionary = GameData.ORE_CATEGORIES[cat_idx]
+			st_row.add_child(_mini_stat(String(cat.name), GameData.format_number(logic.ore_category_stock(state, String(cat.id))), Color(String(cat.color))))
+	v.add_child(UiKit.make_label("Kits de modules disponibles : %d  •  Recettes réalisées : %s" % [int(state.get("module_kits", 0)), GameData.format_number(int(state.get("stats", {}).get("ores_refined", 0)))], 28, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	v.add_child(_section_title("RECETTES DE RAFFINAGE"))
+	v.add_child(UiKit.make_label("Chaque recette transforme des catégories de minerais en ressources utiles. Le stock sert aussi aux modules : à toi de choisir tes arbitrages.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	for def in GameData.REFINERY_RECIPES:
+		var id := String(def.id)
+		var col := Color(String(def.color))
+		var lock: String = logic.recipe_lock_reason(state, id)
+		var can_do: bool = logic.can_refine(state, id)
+		var costs: Dictionary = logic.recipe_cost(state, id)
+		var out_info: Dictionary = logic.recipe_output_info(state, id)
+		var card := UiKit.make_panel(UiKit.card_hi_box(Color(col, 0.42), 22, 14) if can_do else UiKit.card_box(22, 14))
+		var row := UiKit.make_row(16)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		card.add_child(row)
+		var badge := UiKit.make_badge(String(def.icon), col if lock == "" else Color(0.5, 0.57, 0.72), 68.0)
+		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(badge)
+		var info := UiKit.make_col(3)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(info)
+		var head := UiKit.make_row(10)
+		info.add_child(head)
+		var nl := UiKit.make_label(String(def.name), 34, C_TEXT, "bold")
+		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(nl)
+		head.add_child(UiKit.make_pill("Débloquée" if lock == "" else "Verrouillée", C_GREEN if lock == "" else C_MUTED, 24))
+		info.add_child(UiKit.make_label(String(def.desc), 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+		var cost_parts: Array = []
+		for cat in costs.keys():
+			var cname := String(cat)
+			for cdef in GameData.ORE_CATEGORIES:
+				if String(cdef.id) == String(cat):
+					cname = String(cdef.name)
+					break
+			cost_parts.append("%s %d/%d" % [cname, logic.ore_category_stock(state, String(cat)), int(costs[cat])])
+		var cost_txt := " • ".join(cost_parts)
+		info.add_child(UiKit.make_label(cost_txt, 25, col.lightened(0.18) if can_do else C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		var out_txt := "Produit : +%s %s" % [GameData.format_number(int(out_info.amount)), _recipe_out_label(String(out_info.out))]
+		if logic.refine_yield_multiplier(state) > 1.001:
+			out_txt += "  (rendement ×%s)" % GameData.format_decimal(logic.refine_yield_multiplier(state), 2)
+		info.add_child(UiKit.make_label(out_txt, 27, C_TEAL.lightened(0.12), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		if lock != "":
+			info.add_child(UiKit.make_label(lock, 26, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		var action := UiKit.make_col(4)
+		action.custom_minimum_size.x = 204.0
+		action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(action)
+		var btn := UiKit.make_button("Raffiner", "primary" if can_do else "secondary", 204.0, 32, UiKit.TOUCH_MIN)
+		btn.accessibility_name = "Recette %s" % String(def.name)
+		btn.set_meta("focus_id", "refine_%s" % id)
+		btn.disabled = not can_do
+		if on_refine.is_valid():
+			btn.pressed.connect(on_refine.bind(id))
+		action.add_child(btn)
+		v.add_child(card)
+	v.add_child(_tip_card("refinery", "Arbitrage : les minerais peuvent être fondus en éclats, gardés pour une autre recette ou assemblés en modules. La doctrine de l'Alchimiste améliore rendement et coûts.", C_TEAL))
 
 
 # ---------------------------------------------------------------------------
 # CONSTELLATION / RENAISSANCE
 # ---------------------------------------------------------------------------
 
-static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable, on_seal: Callable = Callable(), on_stardust_well: Callable = Callable(), on_assisted_toggle: Callable = Callable(), on_assisted_threshold: Callable = Callable(), on_assisted_confirm: Callable = Callable()) -> Control:
+static func _append_doctrines_section(v: VBoxContainer, state: Dictionary, on_doctrine: Callable) -> void:
+	var logic = Game.logic
+	v.add_child(_section_title("DOCTRINES DE L'EMPIRE", C_GOLD_SOFT))
+	v.add_child(UiKit.make_label("La doctrine s'applique pendant toute l'ère. Choisis-la pour le prochain cycle : avant la première Renaissance, elle s'applique tout de suite. Chaque doctrine a un bonus et une contrepartie.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var active: Dictionary = logic.active_doctrine(state)
+	var next_def: Dictionary = logic.next_doctrine_def(state)
+	var active_txt := String(active.get("name", "Cycle neutre (aucune doctrine)"))
+	var next_txt := String(next_def.get("name", "Cycle neutre (aucune doctrine)"))
+	v.add_child(UiKit.make_label("Active : %s  •  Prochaine Renaissance : %s" % [active_txt, next_txt], 29, C_GOLD.lightened(0.2), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var next_id := String(state.get("next_doctrine", ""))
+	for def in GameData.DOCTRINES:
+		var id := String(def.id)
+		var col := Color(String(def.color))
+		var selected := next_id == id
+		var card := UiKit.make_panel(UiKit.card_hi_box(Color(col, 0.5), 24, 16) if selected else UiKit.card_box(24, 16))
+		var row := UiKit.make_row(16)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		card.add_child(row)
+		var badge := UiKit.make_badge(String(def.icon), col, 72.0)
+		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(badge)
+		var info := UiKit.make_col(3)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(info)
+		var head := UiKit.make_row(10)
+		info.add_child(head)
+		var nl := UiKit.make_label(String(def.name), 34, C_TEXT, "bold")
+		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(nl)
+		head.add_child(UiKit.make_pill("Choisie" if selected else ("Active" if String(state.get("doctrine", "")) == id else "Disponible"), C_GREEN if selected or String(state.get("doctrine", "")) == id else col, 24))
+		info.add_child(UiKit.make_label(String(def.desc), 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+		info.add_child(UiKit.make_label(String(def.bonus), 27, C_GREEN, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		info.add_child(UiKit.make_label(String(def.malus), 26, C_CORAL, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		var action := UiKit.make_col(4)
+		action.custom_minimum_size.x = 204.0
+		action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(action)
+		var btn := UiKit.make_button("Choisie" if selected else "Choisir", "primary" if selected else "secondary", 204.0, 32, UiKit.TOUCH_MIN)
+		btn.accessibility_name = "Doctrine %s" % String(def.short)
+		btn.accessibility_description = "Bonus : %s. Contrepartie : %s." % [String(def.bonus), String(def.malus)]
+		btn.set_meta("focus_id", "doctrine_%s" % id)
+		btn.disabled = selected
+		if on_doctrine.is_valid():
+			btn.pressed.connect(on_doctrine.bind(id))
+		action.add_child(btn)
+		v.add_child(card)
+	if next_id != "":
+		var none_btn := UiKit.make_button("Revenir au cycle neutre", "secondary", 0.0, 28, UiKit.TOUCH_MIN)
+		none_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		none_btn.accessibility_name = "Aucune doctrine"
+		none_btn.set_meta("focus_id", "doctrine_none")
+		if on_doctrine.is_valid():
+			none_btn.pressed.connect(on_doctrine.bind(""))
+		v.add_child(none_btn)
+
+
+static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable, on_seal: Callable = Callable(), on_stardust_well: Callable = Callable(), on_assisted_toggle: Callable = Callable(), on_assisted_threshold: Callable = Callable(), on_assisted_confirm: Callable = Callable(), on_doctrine: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("BOUCLE ÉTERNELLE", "Constellation", "Renaissance : repars du Sanctuaire de l'Aube avec des bénédictions qui rendent chaque ère plus rapide.", C_GOLD)
 	var scroll: ScrollContainer = parts[0]
@@ -600,6 +783,8 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 	var dust_pill := UiKit.make_pill("Poussière stellaire : %s" % GameData.format_number(int(state.stardust)), C_GOLD, 30)
 	dust_row.add_child(dust_pill)
 	v.add_child(dust_row)
+
+	_append_doctrines_section(v, state, on_doctrine)
 
 	v.add_child(_section_title("RENAISSANCE ASSISTÉE"))
 	var a_unlocked: bool = logic.assisted_prestige_unlocked(state)
@@ -870,11 +1055,211 @@ static func _reward_text(rewards: Dictionary) -> String:
 	return " ".join(parts) if not parts.is_empty() else "Récompense"
 
 
-static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable(), on_claim_challenge: Callable = Callable()) -> Control:
+static func _append_dashboard_section(v: VBoxContainer, state: Dictionary) -> void:
+	var logic = Game.logic
+	v.add_child(_section_title("TABLEAU DE BORD"))
+	var row1 := UiKit.make_row(8)
+	v.add_child(row1)
+	row1.add_child(_mini_stat("Sanctuaires", "%d / %d" % [logic.biomes_owned(state), GameData.BIOMES.size()], C_TEAL))
+	row1.add_child(_mini_stat("Profondeurs", "%d / 18" % logic.depths_owned(state), C_VIOLET))
+	row1.add_child(_mini_stat("Codex", "%d / %d" % [logic.collection_count(state), logic.collection_total()], C_GOLD))
+	var row2 := UiKit.make_row(8)
+	v.add_child(row2)
+	row2.add_child(_mini_stat("Niveaux techs", str(logic.techs_total(state)), C_TEAL))
+	row2.add_child(_mini_stat("Niveaux machines", str(logic.machines_total(state)), C_VIOLET))
+	row2.add_child(_mini_stat("Expéditions", str(logic.expedition_wins(state)) if logic.expeditions_unlocked(state) else "—", C_CORAL))
+	v.add_child(_tip_card("info", "Prochaine étape : " + logic.recommended_action(state), C_GOLD))
+
+
+static func _exp_reward_summary(rw: Dictionary) -> String:
+	var parts: Array = []
+	if int(rw.get("research", 0)) > 0:
+		parts.append("+%s savoir" % GameData.format_number(int(rw.research)))
+	if int(rw.get("cores", 0)) > 0:
+		parts.append("+%s noyaux" % GameData.format_number(int(rw.cores)))
+	if int(rw.get("crystals", 0)) > 0:
+		parts.append("+%s cristaux" % GameData.format_number(int(rw.crystals)))
+	if int(rw.get("stardust", 0)) > 0:
+		parts.append("+%s poussière" % GameData.format_number(int(rw.stardust)))
+	if int(rw.get("module_kits", 0)) > 0:
+		parts.append("+%s kit%s" % [int(rw.module_kits), "s" if int(rw.module_kits) > 1 else ""])
+	if int(rw.get("rare_ores", 0)) > 0:
+		parts.append("+%s minerais rares" % int(rw.rare_ores))
+	return " • ".join(parts) if not parts.is_empty() else "Butin de la Faille"
+
+
+static func _append_expeditions_section(v: VBoxContainer, state: Dictionary, on_expedition_open: Callable) -> void:
+	var logic = Game.logic
+	v.add_child(_section_title("EXPÉDITIONS DE LA FAILLE", C_CORAL.lightened(0.15)))
+	v.add_child(UiKit.make_label("Un mode actif en salles : extraction, événements, gardiens et bonus temporaires à assembler. Ton pic et tes choix font la différence.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	if not logic.expeditions_unlocked(state):
+		_append_locked_card(v, "Expéditions verrouillées", "Découvre la Faille Primordiale (sceau de l'Éveil de la Faille) pour ouvrir les Expéditions de la Faille.")
+		return
+	var active: Dictionary = logic.expedition_active(state)
+	var wins: int = logic.expedition_wins(state)
+	var running := not active.is_empty()
+	var col := Color("#FF7D8A")
+	var card := UiKit.make_panel(UiKit.card_hi_box(Color(col, 0.5), 24, 18) if running else UiKit.card_box(24, 18))
+	var row := UiKit.make_row(18)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	card.add_child(row)
+	var badge := UiKit.make_badge("crown" if running else "boussole", col, 82.0)
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(badge)
+	var info := UiKit.make_col(4)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(info)
+	var head := UiKit.make_row(10)
+	info.add_child(head)
+	var title_txt := "Expédition en cours" if running else "Expéditions disponibles"
+	var title_l := UiKit.make_label(title_txt, 36, C_TEXT, "bold")
+	title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title_l)
+	head.add_child(UiKit.make_pill("Victoires : %d" % wins, col, 24))
+	if running:
+		var diff := GameData.expedition_difficulty(int(active.get("difficulty", 0)))
+		var room_txt := "%s  •  Salle %d / %d — %s" % [String(diff.name), int(active.get("index", 0)) + 1, int(active.get("total", 5)), String(active.get("name", ""))]
+		info.add_child(UiKit.make_label(room_txt, 28, col.lightened(0.2), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		var state_txt := "Choisis un bonus temporaire pour poursuivre." if String(active.get("phase", "")) == "buff" else String(active.get("desc", ""))
+		info.add_child(UiKit.make_label(state_txt, 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	else:
+		info.add_child(UiKit.make_label("5 difficultés, de 5 à 10 salles. Les gains servent directement ton empire : Savoir, Noyaux, cristaux, poussière et modules.", 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var action := UiKit.make_col(4)
+	action.custom_minimum_size.x = 232.0
+	action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(action)
+	var btn := UiKit.make_button("Reprendre" if running else "Ouvrir", "primary" if running else "secondary", 232.0, 32, UiKit.TOUCH_MIN)
+	btn.accessibility_name = "Expéditions de la Faille"
+	btn.set_meta("focus_id", "expedition_open")
+	if on_expedition_open.is_valid():
+		btn.pressed.connect(on_expedition_open)
+	action.add_child(btn)
+	v.add_child(card)
+
+
+static func build_expedition_content(state: Dictionary, on_start: Callable, on_strike: Callable, on_buff: Callable, on_abandon: Callable) -> VBoxContainer:
+	var logic = Game.logic
+	var v := UiKit.make_col(16)
+	var active: Dictionary = logic.expedition_active(state)
+	var wins: int = logic.expedition_wins(state)
+	if active.is_empty():
+		v.add_child(UiKit.make_label("Choisis une difficulté. Chaque expédition est déterministe à partir de sa graine et se sauvegarde automatiquement à chaque salle.", 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+		for idx in GameData.EXPEDITION_DIFFICULTIES.size():
+			var def: Dictionary = GameData.EXPEDITION_DIFFICULTIES[idx]
+			var unlocked: bool = logic.expedition_difficulty_unlocked(state, idx)
+			var preview: Dictionary = logic.expedition_reward_preview(state, idx)
+			var col := Color("#FF7D8A" if idx % 2 == 0 else "#C5B4FF")
+			var card := UiKit.make_panel(UiKit.card_hi_box(Color(col, 0.42), 22, 14) if unlocked else UiKit.card_box(22, 14))
+			var row := UiKit.make_row(14)
+			row.alignment = BoxContainer.ALIGNMENT_CENTER
+			card.add_child(row)
+			var badge := UiKit.make_badge("crown" if unlocked else "lock", col if unlocked else Color(0.5, 0.57, 0.72), 62.0)
+			badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			row.add_child(badge)
+			var info := UiKit.make_col(2)
+			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			row.add_child(info)
+			var head := UiKit.make_row(8)
+			info.add_child(head)
+			var nl := UiKit.make_label(String(def.name), 32, C_TEXT if unlocked else C_MUTED, "bold")
+			nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			head.add_child(nl)
+			head.add_child(UiKit.make_pill("%d salles" % int(def.rooms), col, 22))
+			info.add_child(UiKit.make_label(String(def.desc), 25, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var rewards_txt := _exp_reward_summary(preview)
+			info.add_child(UiKit.make_label(rewards_txt, 25, C_GOLD_SOFT if unlocked else C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			if not unlocked:
+				info.add_child(UiKit.make_label("Victoires requises : %d (actuelles : %d)" % [int(def.unlock_wins), wins], 24, C_CORAL, "semi"))
+			var btn := UiKit.make_button("Lancer", "primary" if unlocked else "secondary", 150.0, 30, UiKit.TOUCH_MIN)
+			btn.accessibility_name = "Lancer l'expédition %s" % String(def.name)
+			btn.set_meta("focus_id", "exp_start_%d" % idx)
+			btn.disabled = not unlocked
+			if on_start.is_valid():
+				btn.pressed.connect(on_start.bind(idx))
+			row.add_child(btn)
+			v.add_child(card)
+		return v
+	var diff_idx := int(active.get("difficulty", 0))
+	var diff := GameData.expedition_difficulty(diff_idx)
+	var info_card := UiKit.make_panel(UiKit.card_hi_box(Color("#FF7D8A", 0.55), 24, 16))
+	var icol := UiKit.make_col(8)
+	info_card.add_child(icol)
+	var ihead := UiKit.make_row(10)
+	var iname := UiKit.make_label(String(diff.name), 36, C_CORAL.lightened(0.2), "bold")
+	iname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ihead.add_child(iname)
+	ihead.add_child(UiKit.make_pill("Salle %d / %d" % [int(active.get("index", 0)) + 1, int(active.get("total", 5))], C_GOLD, 26))
+	icol.add_child(ihead)
+	icol.add_child(UiKit.make_label(String(active.get("name", "")), 30, C_TEXT, "bold"))
+	icol.add_child(UiKit.make_label(String(active.get("desc", "")), 26, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var buffs: Array = active.get("buffs", [])
+	if not buffs.is_empty():
+		var bnames: Array = []
+		for bid in buffs:
+			bnames.append(String(GameData.expedition_buff(String(bid)).get("name", String(bid))))
+		icol.add_child(UiKit.make_label("Bonus actifs : " + " · ".join(bnames), 25, C_GREEN, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	if String(active.get("phase", "")) == "buff":
+		var opts: Array = active.get("buff_options", [])
+		for i in opts.size():
+			var bdef := GameData.expedition_buff(String(opts[i]))
+			var bcol := Color(String(bdef.get("color", "#FFD36A")))
+			var bcard := UiKit.make_panel(UiKit.card_box(20, 12))
+			var brow := UiKit.make_row(12)
+			brow.alignment = BoxContainer.ALIGNMENT_CENTER
+			bcard.add_child(brow)
+			var bbadge := UiKit.make_badge(String(bdef.get("icon", "star")), bcol, 54.0)
+			bbadge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			brow.add_child(bbadge)
+			var binfo := UiKit.make_col(1)
+			binfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			brow.add_child(binfo)
+			binfo.add_child(UiKit.make_label(String(bdef.get("name", "Bonus")), 30, C_TEXT, "bold"))
+			binfo.add_child(UiKit.make_label(String(bdef.get("desc", "")), 25, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var choose := UiKit.make_button("Choisir", "primary", 150.0, 30, UiKit.TOUCH_MIN)
+			choose.accessibility_name = "Bonus %s" % String(bdef.get("name", ""))
+			choose.set_meta("focus_id", "exp_buff_%d" % i)
+			if on_buff.is_valid():
+				choose.pressed.connect(on_buff.bind(i))
+			brow.add_child(choose)
+			v.add_child(bcard)
+	else:
+		var hp := float(active.get("hp", 0.0))
+		var max_hp := maxf(1.0, float(active.get("max_hp", 1.0)))
+		var hbar := UiKit.make_bar(hp / max_hp, 1.0, C_CORAL, 20.0)
+		icol.add_child(hbar)
+		icol.add_child(UiKit.make_label("PV de la salle : %s / %s" % [GameData.format_number(int(ceil(hp))), GameData.format_number(int(round(max_hp)))], 26, C_GOLD_SOFT, "semi"))
+		if String(active.get("kind", "")) in ["guardian", "boss"]:
+			icol.add_child(UiKit.make_label("Point faible : frappe pendant la fenêtre dorée pour infliger ×1,6 dégâts.", 25, C_GOLD, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	v.add_child(info_card)
+	var buttons := UiKit.make_row(12)
+	v.add_child(buttons)
+	if String(active.get("phase", "")) == "combat":
+		var strike := UiKit.make_button("Frapper la salle", "primary", 0.0, 38, UiKit.TOUCH_MIN)
+		strike.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		strike.accessibility_name = "Frapper la salle d'expédition"
+		strike.set_meta("focus_id", "exp_strike")
+		if on_strike.is_valid():
+			strike.pressed.connect(on_strike)
+		buttons.add_child(strike)
+	var abandon := UiKit.make_button("Abandonner", "danger", 0.0, 32, UiKit.TOUCH_MIN)
+	abandon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	abandon.accessibility_name = "Abandonner l'expédition"
+	abandon.set_meta("focus_id", "exp_abandon")
+	if on_abandon.is_valid():
+		abandon.pressed.connect(on_abandon)
+	buttons.add_child(abandon)
+	return v
+
+
+static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable(), on_claim_challenge: Callable = Callable(), on_expedition_open: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("DÉFIS DE L'AUBE", "Défis", "Des objectifs quotidiens, un rituel et des exploits pour transformer chaque session en récompense.", C_TEAL)
 	var scroll: ScrollContainer = parts[0]
 	var v: VBoxContainer = parts[1]
+
+	_append_dashboard_section(v, state)
 
 	# Rituel du jour.
 	var preview: Dictionary = logic.blessing_preview(state, today, yesterday)
@@ -964,6 +1349,7 @@ static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_b
 		qaction.add_child(qbtn)
 		v.add_child(qcard)
 
+	_append_expeditions_section(v, state, on_expedition_open)
 	_append_rendement_section(v, state, on_claim_challenge)
 
 	# Chroniques de l'empire : objectifs permanents.
@@ -1085,13 +1471,79 @@ static func _append_locked_card(v: VBoxContainer, title: String, desc: String) -
 	v.add_child(card)
 
 
-static func _append_eternity_section(v: VBoxContainer, state: Dictionary, on_eternal: Callable) -> void:
+static func _append_eternal_specs_section(v: VBoxContainer, state: Dictionary, on_buy_spec: Callable, on_respec: Callable) -> void:
+	var logic = Game.logic
+	v.add_child(_section_title("SPÉCIALISATIONS ÉTERNELLES", C_GOLD_SOFT))
+	v.add_child(UiKit.make_label("Quatre branches permanentes, ouvertes avec la Forge primordiale niveau 1. Chaque niveau coûte des Noyaux et du Savoir ; la réinitialisation coûte %d Noyaux." % logic.eternal_respec_cost(state), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	if logic.eternal_level(state) < 1:
+		_append_locked_card(v, "Spécialisations verrouillées", "Atteins le niveau 1 de la Forge primordiale pour ouvrir Origine, Destruction, Industrie et Exploration.")
+		return
+	for def in GameData.ETERNAL_SPECS:
+		var id := String(def.id)
+		var col := Color(String(def.color))
+		var lvl: int = logic.eternal_spec_level(state, id)
+		var cost: Dictionary = logic.eternal_spec_cost_info(state, id)
+		var can_buy: bool = logic.can_buy_eternal_spec(state, id)
+		var maxed := bool(cost.get("maxed", false))
+		var card := UiKit.make_panel(UiKit.card_hi_box(Color(col, 0.42), 22, 14) if can_buy else UiKit.card_box(22, 14))
+		var row := UiKit.make_row(16)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		card.add_child(row)
+		var badge := UiKit.make_badge(String(def.icon), col if not maxed else C_GREEN, 68.0)
+		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(badge)
+		var info := UiKit.make_col(3)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(info)
+		var head := UiKit.make_row(10)
+		info.add_child(head)
+		var nl := UiKit.make_label(String(def.name), 34, C_TEXT, "bold")
+		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(nl)
+		head.add_child(UiKit.make_pill("%d / %d" % [lvl, int(def.max_level)], col if not maxed else C_GREEN, 24))
+		info.add_child(UiKit.make_label(String(def.desc), 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+		if not bool(cost.get("unlocked", false)):
+			info.add_child(UiKit.make_label("Forge primordiale niveau 1 requise.", 26, C_GOLD_SOFT, "semi"))
+		var action := UiKit.make_col(4)
+		action.custom_minimum_size.x = 228.0
+		action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(action)
+		if maxed:
+			var mp := UiKit.make_pill("Niveau max", C_GREEN, 26)
+			mp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			action.add_child(mp)
+		else:
+			action.add_child(_cost_row("core", GameData.format_number(int(cost.get("cores", 0))), C_VIOLET, int(state.cores) >= int(cost.get("cores", 0))))
+			action.add_child(_cost_row("book", GameData.format_number(int(cost.get("research", 0))), C_TEAL, int(state.research) >= int(cost.get("research", 0))))
+			var btn := UiKit.make_button("Spécialiser", "primary" if can_buy else "secondary", 228.0, 30, UiKit.TOUCH_MIN)
+			btn.accessibility_name = "Spécialisation %s" % String(def.name)
+			btn.set_meta("focus_id", "spec_%s" % id)
+			btn.disabled = not can_buy
+			if on_buy_spec.is_valid():
+				btn.pressed.connect(on_buy_spec.bind(id))
+			action.add_child(btn)
+		v.add_child(card)
+	var respec_cost: int = logic.eternal_respec_cost(state)
+	var can_respec: bool = logic.can_respec_eternal_specs(state)
+	var respec_btn := UiKit.make_button("Réinitialiser les spécialisations (%d noyaux)" % respec_cost, "danger" if can_respec else "secondary", 0.0, 30, UiKit.TOUCH_MIN)
+	respec_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	respec_btn.accessibility_name = "Réinitialiser les spécialisations éternelles"
+	respec_btn.set_meta("focus_id", "spec_respec")
+	respec_btn.disabled = not can_respec
+	if on_respec.is_valid():
+		respec_btn.pressed.connect(on_respec)
+	v.add_child(respec_btn)
+
+
+static func _append_eternity_section(v: VBoxContainer, state: Dictionary, on_eternal: Callable, on_buy_spec: Callable = Callable(), on_respec: Callable = Callable()) -> void:
 	var logic = Game.logic
 	v.add_child(_section_title("FORGE PRIMORDIALE", C_VIOLET.lightened(0.2)))
 	v.add_child(UiKit.make_label("Un puits permanent de Noyaux et de Savoir : chaque niveau renforce de 8 % les éclats, le Savoir et les Noyaux produits. Conservé à la Renaissance.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 	if not logic.eternal_unlocked(state):
 		_append_locked_card(v, "Forge verrouillée", "Grave le sceau de l'Éveil de la Faille pour ouvrir la Faille Primordiale et la Forge primordiale.")
 		v.add_child(_tip_card("moon", "Défis de rendement : Moisson de l'ère (éclats gagnés dans l'ère) puis Cadence hors-ligne (éclats/s automatiques), en paliers répétables, toujours plus exigeants.", C_TEAL))
+		_append_eternal_specs_section(v, state, on_buy_spec, on_respec)
 		return
 	var e_lvl: int = logic.eternal_level(state)
 	var e_info: Dictionary = logic.eternal_cost_info(state)
@@ -1137,6 +1589,7 @@ static func _append_eternity_section(v: VBoxContainer, state: Dictionary, on_ete
 	v.add_child(ecard)
 	v.add_child(_tip_card("core", "Les Noyaux et le Savoir sans emploi se transforment ici en bonus permanent. Les Défis de rendement (onglet Défis) en rapportent à chaque palier.", C_VIOLET))
 	v.add_child(_tip_card("moon", "Défis de rendement : Moisson de l'ère (éclats gagnés dans l'ère) puis Cadence hors-ligne (éclats/s automatiques), en paliers répétables, toujours plus exigeants.", C_TEAL))
+	_append_eternal_specs_section(v, state, on_buy_spec, on_respec)
 
 
 static func _append_rendement_section(v: VBoxContainer, state: Dictionary, on_claim_challenge: Callable) -> void:
@@ -1241,6 +1694,9 @@ static func make_biome_list(state: Dictionary, on_unlock: Callable, on_travel: C
 		info.add_child(UiKit.make_label(String(b.subtitle), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 		var stats_txt := "Dureté ×%s  •  Butin ×%s  •  %s" % [GameData.format_decimal(float(b.hp_mult), 1), GameData.format_decimal(float(b.reward_mult), 1), String(b.guardian_name)]
 		info.add_child(UiKit.make_label(stats_txt, 28, primary.lightened(0.2) if unlocked else C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		var passive: Dictionary = logic.biome_passive(idx)
+		if not passive.is_empty():
+			info.add_child(UiKit.make_label("Passif · %s : %s" % [String(passive.name), String(passive.desc)], 26, C_GOLD_SOFT if unlocked else C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 		if not seal_ok:
 			info.add_child(UiKit.make_label("Sceau requis : %s" % String(GameData.seal(req_seal).get("name", req_seal)), 27, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 		var action := UiKit.make_col(6)

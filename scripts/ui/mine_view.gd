@@ -25,6 +25,8 @@ var hud_height := HUD_HEIGHT
 var nav_height := NAV_HEIGHT
 var block_view: CrystalBlock
 var fx: FxLayer
+var _weak_label: Label
+var _weak_shown := false
 var pickaxe: PickaxePainter
 var _static_bg_layer: _MineLayer
 var _dynamic_layer: _MineLayer
@@ -127,6 +129,16 @@ func _ready() -> void:
 	add_child(block_view)
 	fx = FxLayer.new()
 	add_child(fx)
+	_weak_label = UiKit.make_label("✦ POINT FAIBLE · ×1,6 ✦", 30, Color("#FFE6A8"), "bold", HORIZONTAL_ALIGNMENT_CENTER)
+	_weak_label.custom_minimum_size = Vector2(480.0, 44.0)
+	_weak_label.size = Vector2(480.0, 44.0)
+	_weak_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+	_weak_label.add_theme_constant_override("shadow_offset_x", 3)
+	_weak_label.add_theme_constant_override("shadow_offset_y", 3)
+	_weak_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weak_label.visible = false
+	_weak_label.z_index = 4
+	add_child(_weak_label)
 	_make_styleboxes()
 	pickaxe = PickaxePainter.new()
 	set_process(true)
@@ -328,10 +340,18 @@ func _process(delta: float) -> void:
 	var sh := Vector2(sin(current_time * 88.0), cos(current_time * 71.0)) * _shake_power
 	block_view.scale = Vector2(sc, sc)
 	block_view.position = c - Vector2(280.0, 280.0) * sc + sh
+	var weak_now: bool = Game.logic.weak_point_active(game_state.block, current_time)
+	if weak_now != _weak_shown:
+		_weak_shown = weak_now
+		if _weak_label != null:
+			_weak_label.visible = weak_now
+	if weak_now and _weak_label != null:
+		_weak_label.modulate = Color(1.0, 1.0, 1.0, 0.65 + 0.35 * sin(current_time * 12.0))
+		_weak_label.position = c + Vector2(-240.0, -252.0)
 	# 60 images/s pendant les interactions ; animations d'ambiance ralenties à ~30 Hz au repos.
 	var fast := _swing_t < 1.0 or _shake_power > 0.0 or _banner_t > 0.0 or fx.is_processing() or _combo_pulse > 0.0 \
 		or absf(_hp_shown - frac) > 0.0015 or Game.logic.is_fever(game_state, current_time) \
-		or Game.logic.combo_active(game_state, current_time)
+		or Game.logic.combo_active(game_state, current_time) or weak_now
 	if fast:
 		_idle_draw_wait = 0.0
 		_redraw_dynamic()

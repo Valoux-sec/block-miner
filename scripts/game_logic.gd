@@ -56,6 +56,16 @@ func new_state(now: float = 0.0, today: String = "", yesterday: String = "") -> 
 		"relics": {},
 		"constellations": {"clarte": 0, "puissance": 0, "heritage": 0, "maree": 0, "etoile": 0, "ruee": 0, "assistance": 0},
 		"assisted_prestige": {"enabled": false, "threshold_pct": GameData.ASSISTED_PRESTIGE_DEFAULT_PCT, "confirm": true},
+		"doctrine": "",
+		"next_doctrine": "",
+		"eternal_specs": {"origine": 0, "destruction": 0, "industrie": 0, "exploration": 0},
+		"ore_stock": {},
+		"ore_mined": {},
+		"module_kits": 0,
+		"machine_modes": {},
+		"machine_modules": {},
+		"expeditions": {"wins": 0, "active": {}},
+		"last_now": 0.0,
 		"collection": {},
 		"collection_completed": {},
 		"milestones_claimed": {},
@@ -103,12 +113,38 @@ func _fresh_stats() -> Dictionary:
 		"relics_found": 0, "ores_discovered": 0, "rare_blocks": 0, "veins_broken": 0,
 		"events_experienced": 0, "machines_bought": 0, "techs_bought": 0,
 		"cores_earned": 0, "research_earned": 0, "legendary_bosses": 0,
-		"milestones_claimed": 0
+		"milestones_claimed": 0, "expeditions_started": 0, "expeditions_completed": 0,
+		"ores_refined": 0, "specs_bought": 0, "weak_points_hit": 0, "doctrines_chosen": 0
 	}
 
 
 func _fresh_daily(date: String) -> Dictionary:
 	return {"date": date, "taps": 0, "blocks": 0, "fevers": 0, "bosses": 0, "goldens": 0, "crits": 0, "rares": 0, "veins": 0}
+
+
+func _safe_int(value, fallback: int = 0) -> int:
+	if value is int:
+		return int(value)
+	if value is float:
+		return fallback if not is_finite(value) else int(value)
+	if value is bool:
+		return 1 if value else 0
+	if value is String and String(value).is_valid_int():
+		return int(value)
+	return fallback
+
+
+func _safe_float(value, fallback: float = 0.0, lo: float = -1.0e18, hi: float = 1.0e18) -> float:
+	if value == null or value is Dictionary or value is Array:
+		return fallback
+	if not (value is float or value is int or value is bool or value is String):
+		return fallback
+	if value is String and not String(value).is_valid_float():
+		return fallback
+	var v := float(value)
+	if not is_finite(v):
+		v = fallback
+	return clampf(v, lo, hi)
 
 
 func _as_bool(value, fallback: bool = false) -> bool:
@@ -133,28 +169,59 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 	if raw.is_empty():
 		return s
 	var defaults: Dictionary = s
-	var raw_version := int(raw.get("version", 1))
+	var raw_version := _safe_int(raw.get("version", 1), 1)
 	s.version = GameData.SAVE_VERSION
 
-	s.shards = maxi(0, int(raw.get("shards", 0)))
-	s.crystals = maxi(0, int(raw.get("crystals", 0)))
-	s.stardust = maxi(0, int(raw.get("stardust", 0)))
-	s.research = maxi(0, int(raw.get("research", 0)))
-	s.cores = maxi(0, int(raw.get("cores", 0)))
-	s.current_biome = clampi(int(raw.get("current_biome", 0)), 0, GameData.BIOMES.size() - 1)
-	s.run_shards_earned = maxi(0, int(raw.get("run_shards_earned", 0)))
-	s.block_serial = maxi(1, int(raw.get("block_serial", 1)))
-	s.combo = clampi(int(raw.get("combo", 0)), 0, 9999)
-	s.last_hit_time = float(raw.get("last_hit_time", -1000.0))
-	s.last_tap_time = float(raw.get("last_tap_time", -1000.0))
-	s.fever_meter = clampf(float(raw.get("fever_meter", 0.0)), 0.0, 100.0)
-	s.fever_end = maxf(0.0, float(raw.get("fever_end", 0.0)))
-	s.auto_timer = maxf(0.0, float(raw.get("auto_timer", 0.0)))
-	s.drill_timer = maxf(0.0, float(raw.get("drill_timer", 0.0)))
-	s.event_cooldown_until = maxf(0.0, float(raw.get("event_cooldown_until", 0.0)))
+	s.shards = maxi(0, _safe_int(raw.get("shards", 0)))
+	s.crystals = maxi(0, _safe_int(raw.get("crystals", 0)))
+	s.stardust = maxi(0, _safe_int(raw.get("stardust", 0)))
+	s.research = maxi(0, _safe_int(raw.get("research", 0)))
+	s.cores = maxi(0, _safe_int(raw.get("cores", 0)))
+	s.current_biome = clampi(_safe_int(raw.get("current_biome", 0)), 0, GameData.BIOMES.size() - 1)
+	s.run_shards_earned = maxi(0, _safe_int(raw.get("run_shards_earned", 0)))
+	s.block_serial = maxi(1, _safe_int(raw.get("block_serial", 1), 1))
+	s.combo = clampi(_safe_int(raw.get("combo", 0)), 0, 9999)
+	s.last_hit_time = _safe_float(raw.get("last_hit_time", -1000.0), -1000.0, -1.0e12, 1.0e12)
+	s.last_tap_time = _safe_float(raw.get("last_tap_time", -1000.0), -1000.0, -1.0e12, 1.0e12)
+	s.fever_meter = _safe_float(raw.get("fever_meter", 0.0), 0.0, 0.0, 100.0)
+	s.fever_end = _safe_float(raw.get("fever_end", 0.0), 0.0, 0.0, 1.0e12)
+	s.auto_timer = _safe_float(raw.get("auto_timer", 0.0), 0.0, 0.0, 100.0)
+	s.drill_timer = _safe_float(raw.get("drill_timer", 0.0), 0.0, 0.0, 100.0)
+	s.event_cooldown_until = _safe_float(raw.get("event_cooldown_until", 0.0), 0.0, 0.0, 1.0e12)
 	s.tutorial_seen = _as_bool(raw.get("tutorial_seen", false))
-	s.last_seen = maxf(0.0, float(raw.get("last_seen", 0.0)))
-	s.created_at = maxf(0.0, float(raw.get("created_at", 0.0)))
+	s.last_seen = _safe_float(raw.get("last_seen", 0.0), 0.0, 0.0, 1.0e12)
+	s.created_at = _safe_float(raw.get("created_at", 0.0), 0.0, 0.0, 1.0e12)
+	s.last_now = _safe_float(raw.get("last_now", 0.0), 0.0, 0.0, 1.0e12)
+
+	# V3 : doctrines, spécialisations éternelles, stock de minerais, modules et expéditions.
+	var raw_doctrine := str(raw.get("doctrine", ""))
+	s.doctrine = raw_doctrine if not GameData.doctrine(raw_doctrine).is_empty() else ""
+	var raw_next_doctrine := str(raw.get("next_doctrine", s.doctrine))
+	s.next_doctrine = raw_next_doctrine if not GameData.doctrine(raw_next_doctrine).is_empty() else s.doctrine
+	var raw_specs: Dictionary = raw.get("eternal_specs", {}) if raw.get("eternal_specs", {}) is Dictionary else {}
+	for def in GameData.ETERNAL_SPECS:
+		s.eternal_specs[String(def.id)] = clampi(_safe_int(raw_specs.get(def.id, 0)), 0, int(def.max_level))
+	var raw_stock: Dictionary = raw.get("ore_stock", {}) if raw.get("ore_stock", {}) is Dictionary else {}
+	var raw_mined: Dictionary = raw.get("ore_mined", {}) if raw.get("ore_mined", {}) is Dictionary else {}
+	for def in GameData.ORES:
+		var oid := String(def.id)
+		var q := clampi(_safe_int(raw_stock.get(oid, 0)), 0, 1000000000)
+		if q > 0:
+			s.ore_stock[oid] = q
+		var mined := clampi(_safe_int(raw_mined.get(oid, 0)), 0, 1000000000)
+		if mined > 0:
+			s.ore_mined[oid] = mined
+	s.module_kits = clampi(_safe_int(raw.get("module_kits", 0)), 0, 9999)
+	var raw_modes: Dictionary = raw.get("machine_modes", {}) if raw.get("machine_modes", {}) is Dictionary else {}
+	for mid in GameData.MACHINE_MODES.keys():
+		var def := GameData.machine_mode_def(String(mid), String(raw_modes.get(mid, "")))
+		if not def.is_empty():
+			s.machine_modes[String(mid)] = String(def.id)
+	var raw_modules: Dictionary = raw.get("machine_modules", {}) if raw.get("machine_modules", {}) is Dictionary else {}
+	for mid in MACHINE_KEYS:
+		if _as_bool(raw_modules.get(mid, false)):
+			s.machine_modules[mid] = true
+	s.expeditions = _sanitize_expeditions(raw.get("expeditions", {}))
 
 	var raw_unlocked = raw.get("biomes_unlocked", [])
 	if raw_unlocked is Array:
@@ -164,7 +231,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 	# Sceaux (avant de valider la Faille).
 	var raw_seals: Dictionary = raw.get("seals", {}) if raw.get("seals", {}) is Dictionary else {}
 	for def in GameData.SEALS:
-		var lvl := clampi(int(raw_seals.get(def.id, 0)), 0, int(def.max_level))
+		var lvl := clampi(_safe_int(raw_seals.get(def.id, 0)), 0, int(def.max_level))
 		if lvl > 0:
 			s.seals[def.id] = lvl
 	if bool(s.biomes_unlocked[5]) and seal_level(s, "eveil_faille") <= 0:
@@ -183,7 +250,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 				for d in range(1, GameData.depth_count(b)):
 					var unlocked_prev := bool(s.depths_unlocked[b][d - 1])
 					s.depths_unlocked[b][d] = unlocked_prev and bool(s.biomes_unlocked[b]) and d < row.size() and _as_bool(row[d])
-	s.current_depth = clampi(int(raw.get("current_depth", 0)), 0, GameData.depth_count(s.current_biome) - 1)
+	s.current_depth = clampi(_safe_int(raw.get("current_depth", 0)), 0, GameData.depth_count(s.current_biome) - 1)
 	if not bool(s.depths_unlocked[s.current_biome][s.current_depth]):
 		s.current_depth = 0
 
@@ -193,9 +260,9 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 			if i < raw_pb.size() and raw_pb[i] is Dictionary:
 				var d: Dictionary = raw_pb[i]
 				s.per_biome[i] = {
-					"blocks_broken": maxi(0, int(d.get("blocks_broken", 0))),
-					"bosses": maxi(0, int(d.get("bosses", 0))),
-					"blocks_since_boss": clampi(int(d.get("blocks_since_boss", 0)), 0, GameData.BOSS_EVERY)
+					"blocks_broken": maxi(0, _safe_int(d.get("blocks_broken", 0))),
+					"bosses": maxi(0, _safe_int(d.get("bosses", 0))),
+					"blocks_since_boss": clampi(_safe_int(d.get("blocks_since_boss", 0)), 0, GameData.BOSS_EVERY)
 				}
 
 	if not bool(s.biomes_unlocked[s.current_biome]):
@@ -204,33 +271,33 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 
 	var raw_up: Dictionary = raw.get("upgrades", {}) if raw.get("upgrades", {}) is Dictionary else {}
 	for id in UPGRADE_KEYS:
-		s.upgrades[id] = maxi(0, int(raw_up.get(id, 0)))
+		s.upgrades[id] = maxi(0, _safe_int(raw_up.get(id, 0)))
 
 	var raw_machines: Dictionary = raw.get("machines", {}) if raw.get("machines", {}) is Dictionary else {}
 	for id in MACHINE_KEYS:
-		s.machines[id] = clampi(int(raw_machines.get(id, 0)), 0, 9999)
+		s.machines[id] = clampi(_safe_int(raw_machines.get(id, 0)), 0, 9999)
 
 	var raw_techs: Dictionary = raw.get("techs", {}) if raw.get("techs", {}) is Dictionary else {}
 	for def in GameData.TECHS:
-		var lvl := clampi(int(raw_techs.get(def.id, 0)), 0, int(def.max_level))
+		var lvl := clampi(_safe_int(raw_techs.get(def.id, 0)), 0, int(def.max_level))
 		if lvl > 0:
 			s.techs[String(def.id)] = lvl
 
 	# Éternité : absents des anciennes sauvegardes, ils démarrent à zéro.
-	s.eternal_level = clampi(int(raw.get("eternal_level", 0)), 0, GameData.ETERNAL_MAX_LEVEL)
-	s.challenge_tier = clampi(int(raw.get("challenge_tier", 0)), 0, GameData.CHALLENGE_MAX_TIER)
-	s.stardust_well_level = clampi(int(raw.get("stardust_well_level", 0)), 0, GameData.STARDUST_WELL_MAX_LEVEL)
+	s.eternal_level = clampi(_safe_int(raw.get("eternal_level", 0)), 0, GameData.ETERNAL_MAX_LEVEL)
+	s.challenge_tier = clampi(_safe_int(raw.get("challenge_tier", 0)), 0, GameData.CHALLENGE_MAX_TIER)
+	s.stardust_well_level = clampi(_safe_int(raw.get("stardust_well_level", 0)), 0, GameData.STARDUST_WELL_MAX_LEVEL)
 
 	var raw_relics: Dictionary = raw.get("relics", {}) if raw.get("relics", {}) is Dictionary else {}
 	s.relics = {}
 	for id in RELIC_KEYS:
-		var lvl := clampi(int(raw_relics.get(id, 0)), 0, GameData.RELIC_MAX_LEVEL)
+		var lvl := clampi(_safe_int(raw_relics.get(id, 0)), 0, GameData.RELIC_MAX_LEVEL)
 		if lvl > 0:
 			s.relics[id] = lvl
 
 	var raw_const: Dictionary = raw.get("constellations", {}) if raw.get("constellations", {}) is Dictionary else {}
 	for def in GameData.CONSTELLATIONS:
-		s.constellations[def.id] = clampi(int(raw_const.get(def.id, 0)), 0, int(def.max_level))
+		s.constellations[def.id] = clampi(_safe_int(raw_const.get(def.id, 0)), 0, int(def.max_level))
 
 	# Compatibilité : une sauvegarde antérieure à la Renaissance assistée qui avait
 	# terminé les constellations historiques ou ouvert le puits reçoit Boucle maîtrisée.
@@ -245,7 +312,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 		var legacy_seals_maxed := true
 		var raw_seals_legacy: Dictionary = raw.get("seals", {}) if raw.get("seals", {}) is Dictionary else {}
 		for def in GameData.SEALS:
-			if clampi(int(raw_seals_legacy.get(def.id, 0)), 0, int(def.max_level)) < int(def.max_level):
+			if clampi(_safe_int(raw_seals_legacy.get(def.id, 0)), 0, int(def.max_level)) < int(def.max_level):
 				legacy_seals_maxed = false
 				break
 		if int(s.stardust_well_level) > 0 or (legacy_const_maxed and legacy_seals_maxed):
@@ -255,7 +322,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 	var raw_assist: Dictionary = raw.get("assisted_prestige", {}) if raw.get("assisted_prestige", {}) is Dictionary else {}
 	s.assisted_prestige = {
 		"enabled": _as_bool(raw_assist.get("enabled", false)) and constellation_level(s, "assistance") > 0,
-		"threshold_pct": _snap_assisted_pct(int(raw_assist.get("threshold_pct", GameData.ASSISTED_PRESTIGE_DEFAULT_PCT))),
+		"threshold_pct": _snap_assisted_pct(_safe_int(raw_assist.get("threshold_pct", GameData.ASSISTED_PRESTIGE_DEFAULT_PCT), GameData.ASSISTED_PRESTIGE_DEFAULT_PCT)),
 		"confirm": _as_bool(raw_assist.get("confirm", true), true),
 	}
 
@@ -263,7 +330,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 	var raw_col: Dictionary = raw.get("collection", {}) if raw.get("collection", {}) is Dictionary else {}
 	s.collection = {}
 	for def in GameData.ORES:
-		var count := maxi(0, int(raw_col.get(def.id, 0)))
+		var count := maxi(0, _safe_int(raw_col.get(def.id, 0)))
 		if count > 0:
 			s.collection[String(def.id)] = count
 	var raw_done: Dictionary = raw.get("collection_completed", {}) if raw.get("collection_completed", {}) is Dictionary else {}
@@ -286,15 +353,16 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 			s.milestones_claimed[String(def.id)] = true
 
 	var raw_event: Dictionary = raw.get("active_event", {}) if raw.get("active_event", {}) is Dictionary else {}
-	if not GameData.event_def(String(raw_event.get("id", ""))).is_empty() and float(raw_event.get("ends_at", 0.0)) > 0.0:
-		s.active_event = {"id": String(raw_event.id), "ends_at": float(raw_event.ends_at)}
+	var event_ends := _safe_float(raw_event.get("ends_at", 0.0), 0.0, 0.0, 1.0e12)
+	if not GameData.event_def(String(raw_event.get("id", ""))).is_empty() and event_ends > 0.0:
+		s.active_event = {"id": String(raw_event.id), "ends_at": event_ends}
 
 	var raw_stats: Dictionary = raw.get("stats", {}) if raw.get("stats", {}) is Dictionary else {}
 	for key in defaults.stats.keys():
 		if key == "damage_dealt":
-			s.stats[key] = maxf(0.0, float(raw_stats.get(key, 0.0)))
+			s.stats[key] = _safe_float(raw_stats.get(key, 0.0), 0.0, 0.0, 1.0e18)
 		else:
-			s.stats[key] = maxi(0, int(raw_stats.get(key, 0)))
+			s.stats[key] = maxi(0, _safe_int(raw_stats.get(key, 0)))
 	s.stats.ores_discovered = maxi(int(s.stats.ores_discovered), collection_count(s))
 
 	# Indices : une ancienne sauvegarde déjà avancée ne doit pas les rejouer.
@@ -306,7 +374,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 	var raw_daily: Dictionary = raw.get("daily", {}) if raw.get("daily", {}) is Dictionary else {}
 	var daily := _fresh_daily(String(raw_daily.get("date", "")))
 	for key in ["taps", "blocks", "fevers", "bosses", "goldens", "crits", "rares", "veins"]:
-		daily[key] = maxi(0, int(raw_daily.get(key, 0)))
+		daily[key] = maxi(0, _safe_int(raw_daily.get(key, 0)))
 	s.daily = daily
 
 	var raw_quests: Dictionary = raw.get("quests", {}) if raw.get("quests", {}) is Dictionary else {}
@@ -326,7 +394,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 
 	var raw_blessing: Dictionary = raw.get("blessing", {}) if raw.get("blessing", {}) is Dictionary else {}
 	s.blessing = {
-		"streak": maxi(0, int(raw_blessing.get("streak", 0))),
+		"streak": maxi(0, _safe_int(raw_blessing.get("streak", 0))),
 		"last_date": String(raw_blessing.get("last_date", ""))
 	}
 
@@ -367,6 +435,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 				"cycle": cycle,
 				"ore_id": String(rb.get("ore_id", fallback.ore_id)),
 				"armor": clampf(float(rb.get("armor", fallback.armor)), 0.0, 0.75),
+				"hits_taken": clampi(int(rb.get("hits_taken", 0)), 0, 9999),
 				"phase": clampi(int(rb.get("phase", 0)), 0, maxi(0, phases - 1)),
 				"phases": phases,
 				"mechanic": String(rb.get("mechanic", fallback.mechanic)),
@@ -380,7 +449,7 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 	if not block_valid:
 		s.block = _make_block(s.current_biome, "normal", s.block_serial, s.current_depth)
 	# Échelle persistante de l'empire : le coût des machines suit la frontière atteinte.
-	s.empire_scale = maxf(1.0, float(raw.get("empire_scale", 1.0)))
+	s.empire_scale = _safe_float(raw.get("empire_scale", 1.0), 1.0, 1.0, 1.0e12)
 	if block_valid:
 		s.current_biome = int(s.block.biome)
 		s.current_depth = int(s.block.depth)
@@ -447,7 +516,7 @@ func _make_block(biome_idx: int, kind: String, cycle: int, depth_idx: int = 0, l
 	return {
 		"biome": biome_idx, "depth": clampi(depth_idx, 0, GameData.depth_count(biome_idx) - 1), "kind": kind, "name": block_name,
 		"hp": hp, "max_hp": hp, "reward": reward, "cycle": cycle, "ore_id": ore_id,
-		"armor": armor, "phase": 0, "phases": phases, "mechanic": mechanic, "legendary": is_legendary
+		"armor": armor, "hits_taken": 0, "phase": 0, "phases": phases, "mechanic": mechanic, "legendary": is_legendary
 	}
 
 
@@ -814,11 +883,17 @@ func pickaxe_damage(state: Dictionary) -> float:
 	mult *= 1.0 + 0.25 * float(seal_level(state, "voie_destruction"))
 	if tech_level(state, "singularite") > 0:
 		mult *= 1.20
+	mult *= 1.0 + 0.08 * float(eternal_spec_level(state, "destruction"))
+	mult *= doctrine_mod(state, "damage_mult", 1.0)
 	return base * mult
 
 
 func crit_multiplier(state: Dictionary) -> float:
-	return GameData.CRIT_MULT + 0.35 * float(tech_level(state, "execution")) + 0.15 * float(seal_level(state, "voie_destruction"))
+	var m := GameData.CRIT_MULT + 0.35 * float(tech_level(state, "execution")) + 0.15 * float(seal_level(state, "voie_destruction"))
+	m += 0.10 * float(eternal_spec_level(state, "destruction")) + doctrine_mod(state, "crit_mult_add", 0.0)
+	if int(state.current_biome) == 0 and int(state.get("current_depth", 0)) >= 2:
+		m += 0.10
+	return m
 
 
 func combo_step(state: Dictionary) -> float:
@@ -849,6 +924,9 @@ func combo_multiplier(state: Dictionary, now: float = -1.0) -> float:
 func crit_chance(state: Dictionary) -> float:
 	var c := GameData.BASE_CRIT_CHANCE + relic_bonus(state, "comete") + 0.04 * float(constellation_level(state, "etoile"))
 	c += 0.03 * float(tech_level(state, "precision"))
+	c += 0.01 * float(eternal_spec_level(state, "destruction")) + doctrine_mod(state, "crit_add", 0.0)
+	if int(state.current_biome) == 0 and int(state.get("current_depth", 0)) >= 1:
+		c += 0.03
 	return clampf(c, 0.0, GameData.MAX_CRIT_CHANCE)
 
 
@@ -860,7 +938,8 @@ func shards_multiplier(state: Dictionary) -> float:
 	var seal := 1.0 + 0.20 * float(seal_level(state, "voie_extraction"))
 	var deep := 1.0 + 0.10 * float(tech_level(state, "profondeur")) if int(state.get("current_depth", 0)) >= 1 else 1.0
 	var fusion := 1.10 if tech_level(state, "singularite") > 0 else 1.0
-	return fortune * plume * clarte * triage * seal * deep * fusion * eternal_multiplier(state)
+	var spec := 1.0 + 0.06 * float(eternal_spec_level(state, "origine"))
+	return fortune * plume * clarte * triage * seal * deep * fusion * eternal_multiplier(state) * spec * doctrine_mod(state, "shard_mult", 1.0)
 
 
 func golden_chance(state: Dictionary) -> float:
@@ -868,7 +947,10 @@ func golden_chance(state: Dictionary) -> float:
 
 
 func crystal_multiplier(state: Dictionary) -> float:
-	return 1.0 + relic_bonus(state, "oeil") + 0.10 * float(constellation_level(state, "etoile"))
+	var m := 1.0 + relic_bonus(state, "oeil") + 0.10 * float(constellation_level(state, "etoile"))
+	m *= 1.0 + 0.06 * float(eternal_spec_level(state, "exploration"))
+	m *= doctrine_mod(state, "crystal_mult", 1.0)
+	return m
 
 
 func rare_chance(state: Dictionary, depth_idx: int = -1, now: float = -1.0) -> float:
@@ -876,6 +958,9 @@ func rare_chance(state: Dictionary, depth_idx: int = -1, now: float = -1.0) -> f
 	var dep := GameData.depth_def(int(state.current_biome), idx)
 	var c := float(dep.rare_chance) + 0.02 * float(tech_level(state, "prospection")) + 0.01 * float(tech_level(state, "essaim"))
 	c += 0.03 * float(seal_level(state, "voie_extraction"))
+	c += 0.015 * float(eternal_spec_level(state, "exploration")) + doctrine_mod(state, "rare_add", 0.0)
+	for mid in ["extractor", "drone"]:
+		c += float(GameData.machine_mode_def(mid, machine_mode(state, String(mid))).get("rare_add", 0.0))
 	if now >= 0.0:
 		var ev: Dictionary = active_event(state, now)
 		c += float(ev.get("rare_add", 0.0))
@@ -885,7 +970,9 @@ func rare_chance(state: Dictionary, depth_idx: int = -1, now: float = -1.0) -> f
 func vein_chance(state: Dictionary, depth_idx: int = -1, _now: float = -1.0) -> float:
 	var idx := int(state.get("current_depth", 0)) if depth_idx < 0 else depth_idx
 	var dep := GameData.depth_def(int(state.current_biome), idx)
-	return clampf(float(dep.vein_chance) + 0.004 * float(tech_level(state, "prospection")), 0.0, 0.35)
+	var vc := float(dep.vein_chance) + 0.004 * float(tech_level(state, "prospection"))
+	vc += 0.003 * float(eternal_spec_level(state, "exploration")) + doctrine_mod(state, "vein_add", 0.0)
+	return clampf(vc, 0.0, 0.35)
 
 
 func legendary_chance(state: Dictionary, depth_idx: int = 0) -> float:
@@ -1036,21 +1123,40 @@ func sentinel_dps(state: Dictionary) -> float:
 
 # --- Machines de l'empire --------------------------------------------------
 
+func reactor_mode_def(state: Dictionary) -> Dictionary:
+	return active_machine_mode_def(state, "reactor")
+
+
 func power_capacity(state: Dictionary) -> float:
 	var lvl := float(machine_level(state, "reactor"))
 	var cap := GameData.POWER_BASE + GameData.POWER_BASE_PER_LEVEL * lvl
 	cap *= 1.0 + 0.10 * float(tech_level(state, "reseau"))
 	if tech_level(state, "singularite") > 0:
 		cap *= 1.20
+	cap *= 1.0 + 0.05 * float(eternal_spec_level(state, "industrie"))
+	cap *= doctrine_mod(state, "power_cap_mult", 1.0)
+	if lvl > 0.0:
+		cap *= float(reactor_mode_def(state).get("capacity_mult", 1.0))
+		cap *= machine_module_output(state, "reactor")
 	return cap
 
 
 func power_demand(state: Dictionary) -> float:
 	var raw := 0.0
 	for def in GameData.MACHINES:
-		raw += float(def.power) * float(machine_level(state, String(def.id)))
+		var id := String(def.id)
+		var lvl := float(machine_level(state, id))
+		if lvl <= 0.0:
+			continue
+		var md := active_machine_mode_def(state, id)
+		raw += float(def.power) * lvl * float(md.get("power_mult", 1.0)) * machine_module_power(state, id)
 	var reduction := minf(0.30, 0.04 * float(tech_level(state, "recyclage")))
-	return raw * (1.0 - reduction)
+	raw *= 1.0 - reduction
+	if machine_level(state, "reactor") > 0:
+		raw *= float(reactor_mode_def(state).get("global_demand_mult", 1.0))
+	if int(state.current_biome) == 3:
+		raw *= 1.08
+	return raw
 
 
 func power_ratio(state: Dictionary) -> float:
@@ -1064,6 +1170,30 @@ func power_efficiency(state: Dictionary) -> float:
 	return clampf(power_ratio(state), GameData.POWER_MIN_EFFICIENCY, 1.0)
 
 
+func power_breakdown(state: Dictionary) -> Array:
+	## Détail lisible de la consommation par machine, pour l'interface.
+	var out: Array = []
+	var total := 0.0
+	for def in GameData.MACHINES:
+		var id := String(def.id)
+		var lvl := float(machine_level(state, id))
+		if lvl <= 0.0:
+			continue
+		var md := active_machine_mode_def(state, id)
+		var demand := float(def.power) * lvl * float(md.get("power_mult", 1.0)) * machine_module_power(state, id)
+		total += demand
+		out.append({"id": id, "name": String(def.name), "level": int(lvl), "base": float(def.power) * lvl, "demand": demand, "mode": String(machine_mode(state, id))})
+	var reduction := minf(0.30, 0.04 * float(tech_level(state, "recyclage")))
+	if machine_level(state, "reactor") > 0:
+		reduction = 1.0 - (1.0 - reduction) * float(reactor_mode_def(state).get("global_demand_mult", 1.0))
+	for row in out:
+		var d: Dictionary = row
+		d["demand"] = float(d.demand) * (1.0 - reduction) * (1.08 if int(state.current_biome) == 3 else 1.0)
+		var cap := maxf(0.0001, power_capacity(state))
+		d["share"] = clampf(float(d.demand) / cap, 0.0, 9.0)
+	return out
+
+
 func machine_power_multiplier(state: Dictionary) -> float:
 	var mult := power_efficiency(state)
 	mult *= 1.0 + 0.10 * float(tech_level(state, "optimisation"))
@@ -1071,13 +1201,19 @@ func machine_power_multiplier(state: Dictionary) -> float:
 	mult *= 1.0 + relic_bonus(state, "primordial")
 	if tech_level(state, "singularite") > 0:
 		mult *= 1.20
+	mult *= 1.0 + 0.08 * float(eternal_spec_level(state, "industrie"))
+	mult *= doctrine_mod(state, "machine_mult", 1.0)
+	mult *= biome_machine_multiplier(state)
 	return mult
 
 
 func _drill_base_damage(state: Dictionary) -> float:
 	var lvl := float(machine_level(state, "drill"))
 	var base := (8.0 + 5.0 * lvl) * (1.0 + 0.02 * lvl)
-	return base * (1.0 + 0.15 * float(tech_level(state, "moteurs"))) * machine_power_multiplier(state)
+	base *= 1.0 + 0.15 * float(tech_level(state, "moteurs"))
+	base *= float(active_machine_mode_def(state, "drill").get("damage_mult", 1.0))
+	base *= machine_module_output(state, "drill")
+	return base * machine_power_multiplier(state)
 
 
 func drill_damage(state: Dictionary) -> float:
@@ -1097,14 +1233,22 @@ func drill_dps(state: Dictionary) -> float:
 
 
 func conveyor_break_multiplier(state: Dictionary) -> float:
-	return 1.0 + 0.06 * float(machine_level(state, "conveyor"))
+	var md := active_machine_mode_def(state, "conveyor")
+	return 1.0 + 0.06 * float(machine_level(state, "conveyor")) * float(md.get("break_bonus_mult", 1.0))
 
 
 func extractor_pps(state: Dictionary) -> float:
 	var lvl := float(machine_level(state, "extractor"))
 	if lvl <= 0.0:
 		return 0.0
-	return lvl * float(GameData.EXTRACTOR_RATE) * normal_reward(state) * shards_multiplier(state) * (1.0 + 0.15 * float(tech_level(state, "pompes"))) * (1.0 + 0.05 * float(machine_level(state, "conveyor"))) * machine_power_multiplier(state)
+	var md := active_machine_mode_def(state, "extractor")
+	var mode_mult := float(md.get("pps_mult", 1.0))
+	if md.has("pps_depth"):
+		mode_mult = float(md.pps_depth) if int(state.get("current_depth", 0)) >= 1 else float(md.get("pps_surface", 0.85))
+	var conveyor_bonus := 0.05 * float(machine_level(state, "conveyor"))
+	if machine_level(state, "conveyor") > 0:
+		conveyor_bonus *= float(active_machine_mode_def(state, "conveyor").get("extractor_mult", 1.0))
+	return lvl * float(GameData.EXTRACTOR_RATE) * normal_reward(state) * shards_multiplier(state) * (1.0 + 0.15 * float(tech_level(state, "pompes"))) * (1.0 + conveyor_bonus) * mode_mult * machine_module_output(state, "extractor") * machine_power_multiplier(state)
 
 
 func refinery_cps(state: Dictionary) -> float:
@@ -1114,6 +1258,8 @@ func refinery_cps(state: Dictionary) -> float:
 	var mult := 1.0 + 0.20 * float(tech_level(state, "recyclage"))
 	mult *= 1.0 + 0.20 * float(seal_level(state, "memoire_empire"))
 	mult *= eternal_multiplier(state)
+	mult *= float(active_machine_mode_def(state, "refinery").get("cps_mult", 1.0))
+	mult *= machine_module_output(state, "refinery")
 	return lvl * float(GameData.REFINERY_RATE) * mult * machine_power_multiplier(state)
 
 
@@ -1124,6 +1270,8 @@ func drone_rps(state: Dictionary) -> float:
 	var mult := 1.0 + 0.15 * float(tech_level(state, "essaim"))
 	mult *= 1.0 + 0.20 * float(seal_level(state, "memoire_empire"))
 	mult *= eternal_multiplier(state)
+	mult *= float(active_machine_mode_def(state, "drone").get("rps_mult", 1.0))
+	mult *= machine_module_output(state, "drone")
 	return lvl * float(GameData.DRONE_RATE) * mult * machine_power_multiplier(state)
 
 
@@ -1131,6 +1279,8 @@ func research_break_gain(state: Dictionary, biome_idx: int, depth_idx: int) -> i
 	var base := 1 + (1 if depth_idx >= 2 else 0) + (1 if biome_idx >= 4 else 0)
 	var mult := 1.0 + 0.20 * float(seal_level(state, "memoire_empire"))
 	mult *= eternal_multiplier(state)
+	if biome_idx == 1:
+		mult *= 1.15 + 0.05 * float(depth_idx)
 	return maxi(1, int(round(float(base) * mult)))
 
 
@@ -1139,6 +1289,8 @@ func offline_multiplier(state: Dictionary) -> float:
 	mult *= 1.0 + 0.10 * float(tech_level(state, "autonomie"))
 	mult *= 1.0 + 0.15 * float(seal_level(state, "voie_automatisation"))
 	mult *= 1.0 + relic_bonus(state, "primordial")
+	mult *= 1.0 + 0.06 * float(eternal_spec_level(state, "industrie"))
+	mult *= doctrine_mod(state, "offline_mult", 1.0)
 	return mult
 
 
@@ -1146,38 +1298,157 @@ func offline_cap_seconds(state: Dictionary) -> int:
 	return GameData.OFFLINE_CAP_SECONDS + int(tech_level(state, "autonomie")) * 3600
 
 
+func _expected_block_factors(state: Dictionary, _depth: int) -> Dictionary:
+	## Espérance statistique des filons traversés en automatique (hors événements).
+	var vc := vein_chance(state)
+	var rc := rare_chance(state)
+	var gc := golden_chance(state)
+	var p_norm := clampf(1.0 - vc - rc - gc, 0.0, 1.0)
+	var kinds: Dictionary = GameData.BLOCK_KINDS
+	var special_mult := 1.0 + 0.12 * float(tech_level(state, "veines"))
+	var reward := p_norm * 1.0 + (vc * float(kinds.vein.reward) + rc * float(kinds.ore.reward) + gc * float(kinds.golden.reward)) * special_mult
+	var hp := p_norm * 1.0 + vc * float(kinds.vein.hp) + rc * float(kinds.ore.hp) + gc * float(kinds.golden.hp)
+	var boss_p := 1.0 / float(int(GameData.BOSS_EVERY) + 1)
+	var exp_reward := (1.0 - boss_p) * reward + boss_p * float(kinds.boss.reward)
+	var exp_hp := (1.0 - boss_p) * hp + boss_p * float(kinds.boss.hp)
+	return {"reward_mult": exp_reward, "hp_mult": exp_hp, "boss_p": boss_p}
+
+
+func _boss_auto_hp_multiplier(state: Dictionary) -> float:
+	## Équivalent de PV d'un gardien en automatique : phases où les machines sont bridées et régénération.
+	var idx := int(state.current_biome)
+	var phases := clampi(int(GameData.biome(idx).get("boss_phases", 2)), 1, 5)
+	var mech := String(GameData.biome(idx).boss_mechanic)
+	if phases <= 1:
+		return 1.0
+	var acc := 0.0
+	for i in phases:
+		var dm := 1.0
+		if mech != "nova":
+			dm = boss_damage_mult(state, {"kind": "boss", "biome": idx, "phase": i, "mechanic": mech}, "auto", false, 5.0)
+		if dm <= 0.01:
+			dm = 1.0
+		acc += (1.0 / float(phases)) / dm
+	if mech == "regeneration":
+		acc *= 1.15
+	elif mech == "nova":
+		acc /= 1.175
+	return maxf(0.5, acc)
+
+
+func _expected_strikes_to_break(state: Dictionary, hit_damage: float, boss_hp_mult: float, factors: Dictionary) -> float:
+	## Nombre moyen de frappes pour briser un filon, en tenant compte du surplus (overkill).
+	if hit_damage <= 0.001:
+		return 999.0
+	var vc := vein_chance(state)
+	var rc := rare_chance(state)
+	var gc := golden_chance(state)
+	var p_norm := clampf(1.0 - vc - rc - gc, 0.0, 1.0)
+	var boss_p := float(factors.boss_p)
+	var non_boss := 1.0 - boss_p
+	var kinds: Dictionary = GameData.BLOCK_KINDS
+	var total := 0.0
+	for entry in [["normal", non_boss * p_norm, 1.0], ["golden", non_boss * gc, 1.0], ["ore", non_boss * rc, 1.0], ["vein", non_boss * vc, 1.0], ["boss", boss_p, boss_hp_mult]]:
+		var kind := String(entry[0])
+		var weight := float(entry[1])
+		if weight <= 0.0:
+			continue
+		var hp := GameData.BASE_BLOCK_HP * float(kinds[kind].hp) * float(entry[2])
+		var hits := maxf(1.0, ceilf(hp / hit_damage))
+		total += weight * hits
+	return maxf(1.0, total)
+
+
+func _auto_break_rates(state: Dictionary) -> Dictionary:
+	var idx := int(state.current_biome)
+	var depth := int(state.get("current_depth", 0))
+	var dep := GameData.depth_def(idx, depth)
+	var factors := _expected_block_factors(state, depth)
+	var armor := clampf(float(dep.armor), 0.0, 0.65)
+	var exp_hp := maxf(1.0, float(factors.hp_mult))
+	var boss_hp_mult := _boss_auto_hp_multiplier(state)
+	var sentinel_alone := 0.0
+	var drill_alone := 0.0
+	var sentinel_strikes := 0.0
+	var drill_strikes := 0.0
+	if sentinel_active(state):
+		sentinel_strikes = 1.0 / sentinel_interval(state)
+		var bdmg := _sentinel_base_damage(state) * (1.0 - armor)
+		sentinel_alone = sentinel_strikes / _expected_strikes_to_break(state, bdmg, boss_hp_mult, factors)
+	if drill_active(state):
+		drill_strikes = 1.0 / drill_interval(state)
+		var dbdmg := _drill_base_damage(state)
+		var md := active_machine_mode_def(state, "drill")
+		var armor_keep := 1.0 - armor * (1.0 - float(md.get("armor_ignore", 0.0)))
+		dbdmg *= armor_keep
+		# La Foreuse applique sa pénalité gardien : on alourdit légèrement les PV équivalents du boss.
+		var boss_mult := float(md.get("boss_mult", 1.0))
+		var eff_boss_hp := boss_hp_mult * (1.0 + (1.0 / maxf(0.1, boss_mult) - 1.0) * float(factors.boss_p))
+		drill_alone = drill_strikes / _expected_strikes_to_break(state, dbdmg, eff_boss_hp, factors)
+	# Les deux sources se partagent les filons : la plus efficace donne le rythme, l'autre ajoute ~40 %.
+	var breaks_s := maxf(sentinel_alone, drill_alone) + 0.4 * minf(sentinel_alone, drill_alone)
+	var share_sum := sentinel_alone + drill_alone
+	var sentinel_breaks := breaks_s * (sentinel_alone / share_sum) if share_sum > 0.0001 else 0.0
+	var drill_breaks := breaks_s * (drill_alone / share_sum) if share_sum > 0.0001 else 0.0
+	return {"breaks_s": breaks_s, "sentinel_breaks": sentinel_breaks, "drill_breaks": drill_breaks, "sentinel_strikes": sentinel_strikes, "drill_strikes": drill_strikes, "reward_mult": float(factors.reward_mult), "hp_mult": exp_hp, "boss_p": float(factors.boss_p)}
+
+
+func expected_cores_per_break(state: Dictionary) -> float:
+	var b := int(state.current_biome)
+	var factors := _expected_block_factors(state, int(state.get("current_depth", 0)))
+	var boss_p := float(factors.boss_p)
+	var vc := vein_chance(state)
+	var base_boss := 1.0 + (1.0 if b >= 4 else 0.0)
+	return boss_p * base_boss + vc * 1.5
+
+
+func _offline_fever_factor(state: Dictionary, rates: Dictionary) -> float:
+	## Part moyenne du temps passée en Ruée pendant une session automatique.
+	var meter_s := float(rates.get("sentinel_strikes", 0.0)) * float(GameData.FEVER_AUTO_HIT_GAIN)
+	meter_s += float(rates.get("drill_strikes", 0.0)) * 2.0 + float(rates.get("breaks_s", 0.0)) * float(GameData.FEVER_BREAK_GAIN)
+	if meter_s <= 0.0001:
+		return 1.0
+	var dur := fever_duration(state)
+	var duty := dur / (100.0 / meter_s + dur)
+	return 1.0 + duty * (fever_multiplier(state) - 1.0)
+
+
 func offline_sps(state: Dictionary) -> float:
 	if not automation_active(state):
 		return 0.0
 	var idx := int(state.current_biome)
 	var depth := int(state.get("current_depth", 0))
-	var dep := GameData.depth_def(idx, depth)
 	var n_reward := normal_reward(state, idx, depth)
 	var sm := shards_multiplier(state)
 	var auto_sps := 0.0
-	var armor_keep := 1.0 - clampf(float(dep.armor), 0.0, 0.65)
-	# Les dégâts de base (avant échelle de zone) divisés par les PV de base donnent
-	# le nombre de blocs brisés par seconde, quel que soit le biome ou la profondeur.
+	var rates := _auto_break_rates(state)
+	var exp_reward := float(rates.reward_mult)
+	var conveyor_mult := conveyor_break_multiplier(state)
+	var fever_factor := _offline_fever_factor(state, rates)
+	# Les frappes automatiques utilisent l'espérance des filons (dorés, rares, veines, gardiens),
+	# le multiplicateur de fracture du convoyeur et une estimation de la Ruée.
 	if sentinel_active(state):
-		var bdmg := _sentinel_base_damage(state)
-		var strikes := 1.0 / sentinel_interval(state)
-		var breaks := minf(strikes, bdmg * armor_keep / GameData.BASE_BLOCK_HP)
-		auto_sps += (breaks * n_reward + strikes * n_reward * float(GameData.SENTINEL_AUTO_HIT_FRACTION)) * sm
+		var strikes := float(rates.sentinel_strikes)
+		var breaks := float(rates.sentinel_breaks)
+		auto_sps += (breaks * exp_reward * conveyor_mult + strikes * exp_reward * float(GameData.SENTINEL_AUTO_HIT_FRACTION)) * n_reward * sm * fever_factor
 	if drill_active(state):
-		var dbdmg := _drill_base_damage(state)
-		var dstrikes := 1.0 / drill_interval(state)
-		var dbreaks := minf(dstrikes, dbdmg * armor_keep / GameData.BASE_BLOCK_HP)
-		auto_sps += (dbreaks * n_reward + dstrikes * n_reward * float(GameData.DRILL_AUTO_HIT_FRACTION)) * sm
+		var dstrikes := float(rates.drill_strikes)
+		var dbreaks := float(rates.drill_breaks)
+		auto_sps += (dbreaks * exp_reward * conveyor_mult + dstrikes * exp_reward * float(GameData.DRILL_AUTO_HIT_FRACTION)) * n_reward * sm * fever_factor
 	var passive := extractor_pps(state)
 	return (auto_sps + passive) * offline_multiplier(state)
 
 
 func offline_research_s(state: Dictionary) -> float:
-	return drone_rps(state) * offline_multiplier(state) + float(machine_level(state, "drone")) * float(GameData.DRONE_OFFLINE_FLAT)
+	var base := drone_rps(state) * offline_multiplier(state) + float(machine_level(state, "drone")) * float(GameData.DRONE_OFFLINE_FLAT)
+	var rates := _auto_break_rates(state)
+	var break_gain := float(research_break_gain(state, int(state.current_biome), int(state.get("current_depth", 0))))
+	return base + float(rates.breaks_s) * break_gain * offline_multiplier(state)
 
 
 func offline_cores_s(state: Dictionary) -> float:
-	return refinery_cps(state) * offline_multiplier(state)
+	var rates := _auto_break_rates(state)
+	return (refinery_cps(state) + float(rates.breaks_s) * expected_cores_per_break(state)) * offline_multiplier(state)
 
 
 func fever_duration(state: Dictionary) -> float:
@@ -1409,6 +1680,29 @@ func _break_block(state: Dictionary, now: float, rng: RandomNumberGenerator, eve
 		else:
 			_record_ore(state, rare_ore_id if ore_id == "" else ore_id, events)
 
+	# V3 : stock de minerais (distinct du Codex, qui garde les découvertes).
+	var stock_mult := 1.0
+	match b:
+		0: stock_mult = 1.15
+		1: stock_mult = 1.25
+		5: stock_mult = 1.30
+	if machine_level(state, "conveyor") > 0 and machine_mode(state, "conveyor") == "tri":
+		stock_mult *= 1.25
+	var stock_qty := 1
+	match kind:
+		"golden": stock_qty = 2
+		"ore": stock_qty = 2
+		"vein": stock_qty = 4
+		"boss": stock_qty = 3
+	var stock_id := ore_id if kind == "normal" else rare_ore_id
+	if stock_id == "":
+		stock_id = ore_id
+	if stock_id != "" and not GameData.ore(stock_id).is_empty():
+		var added := maxi(1, int(round(float(stock_qty) * stock_mult)))
+		_add_ore_stock(state, stock_id, added)
+	if kind in ["vein", "boss"] and ore_id != "" and ore_id != stock_id and not GameData.ore(ore_id).is_empty():
+		_add_ore_stock(state, ore_id, maxi(1, int(round(stock_mult))))
+
 	if kind == "golden":
 		state.stats.goldens = int(state.stats.goldens) + 1
 		state.daily.goldens = int(state.daily.get("goldens", 0)) + 1
@@ -1425,6 +1719,8 @@ func _break_block(state: Dictionary, now: float, rng: RandomNumberGenerator, eve
 			cores_gained += 2 + b / 2
 		else:
 			cores_gained += 1 + (1 if b >= 4 else 0)
+		if bool(events.get("weak_point", false)):
+			cores_gained += 1
 		var relic_id := String(GameData.biome(b).relic_id)
 		var owned := relic_level(state, relic_id)
 		if owned <= 0:
@@ -1504,7 +1800,7 @@ func _base_event_fields(block: Dictionary) -> Dictionary:
 		"relic_drop": "", "relic_new": false, "duplicate_relic": false, "duplicate_crystals": 0,
 		"new_block_kind": String(block.get("kind", "normal")), "new_block_name": String(block.get("name", "")),
 		"new_block_legendary": false, "boss_spawned": false, "boss_phase": 0, "boss_phase_name": "",
-		"boss_mechanic_desc": "", "legendary": false, "discovery": {}, "event_started": ""
+		"boss_mechanic_desc": "", "legendary": false, "discovery": {}, "event_started": "", "weak_point": false
 	}
 
 
@@ -1574,6 +1870,7 @@ func tap(state: Dictionary, now: float, rng: RandomNumberGenerator = null) -> Di
 
 	var ev: Dictionary = active_event(state, now)
 	var active_fever := is_fever(state, now)
+	state["last_now"] = now
 	var combo_mult := 1.0 + float(mini(combo_now, cmax)) * combo_step(state) * (1.0 + float(ev.get("combo_add", 0.0)))
 	var crit := rng.randf() < effective_crit_chance(state, now)
 	var block: Dictionary = state.block
@@ -1583,6 +1880,11 @@ func tap(state: Dictionary, now: float, rng: RandomNumberGenerator = null) -> Di
 	if crit:
 		dmg *= crit_multiplier(state)
 	dmg *= boss_damage_mult(state, block, "tap", crit, now)
+	dmg *= biome_tap_multiplier(state, block, now)
+	var weak := weak_point_active(block, now)
+	if weak:
+		dmg *= weak_point_multiplier(block, now)
+	block["hits_taken"] = clampi(int(block.get("hits_taken", 0)) + 1, 0, 9999)
 
 	var old_hp := float(block.hp)
 	block.hp = maxf(0.0, old_hp - dmg)
@@ -1605,6 +1907,9 @@ func tap(state: Dictionary, now: float, rng: RandomNumberGenerator = null) -> Di
 	events["combo_raised"] = combo_raised
 	events["combo_max"] = cmax
 	events["combo_maxed"] = combo_maxed
+	events["weak_point"] = weak
+	if weak:
+		state.stats.weak_points_hit = int(state.stats.get("weak_points_hit", 0)) + 1
 	events["block_hp"] = float(block.hp)
 	events["block_max_hp"] = float(block.max_hp)
 
@@ -1645,6 +1950,7 @@ func _tick_boss_regen(state: Dictionary, now: float, delta: float) -> void:
 func tick_auto(state: Dictionary, now: float, rng: RandomNumberGenerator, delta: float) -> Array:
 	## Avance les frappes automatiques (Sentinelle, Foreuse), la régénération des gardiens
 	## et les minuteries. Retourne les événements produits.
+	state["last_now"] = now
 	if float(state.fever_end) > 0.0 and now >= float(state.fever_end):
 		state.fever_end = 0.0
 	var events: Array = []
@@ -1692,6 +1998,11 @@ func _auto_strike(state: Dictionary, now: float, rng: RandomNumberGenerator, sou
 	var is_drill := source == "drill"
 	var dmg := drill_damage(state) if is_drill else sentinel_damage(state)
 	var armor := clampf(float(block.get("armor", 0.0)), 0.0, 0.75)
+	if is_drill:
+		var md := active_machine_mode_def(state, "drill")
+		if String(block.kind) == "boss":
+			dmg *= float(md.get("boss_mult", 1.0))
+		armor *= 1.0 - float(md.get("armor_ignore", 0.0))
 	dmg *= (1.0 - armor) * boss_damage_mult(state, block, "auto", false, now)
 	block.hp = maxf(0.0, old_hp - dmg)
 	var applied := old_hp - float(block.hp)
@@ -2170,6 +2481,8 @@ func prestige(state: Dictionary) -> int:
 		return 0
 	state.stats.best_run_shards = maxi(int(state.stats.best_run_shards), int(state.run_shards_earned))
 	var heritage := constellation_level(state, "heritage")
+	var next_doc := String(state.get("next_doctrine", ""))
+	state.doctrine = next_doc if not GameData.doctrine(next_doc).is_empty() else ""
 	state.shards = 0
 	state.run_shards_earned = 0
 	state.current_biome = 0
@@ -2438,3 +2751,804 @@ func has_any_claim(state: Dictionary, today: String, yesterday: String) -> bool:
 	if claimable_milestones(state) > 0:
 		return true
 	return false
+
+
+# ---------------------------------------------------------------------------
+# V3 — Doctrines, biomes, modes de machines et atelier de raffinage
+# ---------------------------------------------------------------------------
+
+func active_doctrine(state: Dictionary) -> Dictionary:
+	return GameData.doctrine(String(state.get("doctrine", "")))
+
+
+func next_doctrine_def(state: Dictionary) -> Dictionary:
+	return GameData.doctrine(String(state.get("next_doctrine", "")))
+
+
+func doctrine_mod(state: Dictionary, key: String, default: float = 0.0) -> float:
+	var def := active_doctrine(state)
+	return float(def.get(key, default))
+
+
+func choose_doctrine(state: Dictionary, id: String) -> bool:
+	## Choisit la doctrine du prochain cycle. Avant la première Renaissance, elle s'applique tout de suite.
+	if id != "" and GameData.doctrine(id).is_empty():
+		return false
+	var prev := String(state.get("next_doctrine", ""))
+	state["next_doctrine"] = id
+	if int(state.get("stats", {}).get("prestiges", 0)) <= 0:
+		if String(state.get("doctrine", "")) != id:
+			state.stats.doctrines_chosen = int(state.stats.get("doctrines_chosen", 0)) + 1
+		state["doctrine"] = id
+	elif prev != id:
+		state.stats.doctrines_chosen = int(state.stats.get("doctrines_chosen", 0)) + 1
+	return true
+
+
+func biome_passive(biome_idx: int) -> Dictionary:
+	if biome_idx < 0 or biome_idx >= GameData.BIOME_PASSIVES.size():
+		return {}
+	return GameData.BIOME_PASSIVES[biome_idx]
+
+
+func biome_machine_multiplier(state: Dictionary, now: float = -1.0) -> float:
+	## Identité mécanique des sanctuaires sur le rendement des machines.
+	var idx := int(state.get("current_biome", 0))
+	var dep := int(state.get("current_depth", 0))
+	var t := float(state.get("last_now", 0.0)) if now < 0.0 else now
+	match idx:
+		2:
+			return clampf(1.0 + (0.08 + 0.02 * float(dep)) * sin(t / 30.0), 0.80, 1.20)
+		3:
+			return 1.12 + 0.04 * float(dep)
+		_:
+			return 1.0
+
+
+func biome_tap_multiplier(state: Dictionary, block: Dictionary, now: float) -> float:
+	## Identité mécanique des sanctuaires sur les frappes manuelles.
+	var b := int(block.get("biome", state.get("current_biome", 0)))
+	var dep := int(block.get("depth", state.get("current_depth", 0)))
+	match b:
+		4:
+			if fmod(maxf(0.0, now), 10.0) < 3.5:
+				return 1.15 + 0.05 * float(dep)
+		5:
+			return 1.0 + 0.04 * float(mini(int(block.get("hits_taken", 0)), 5))
+	return 1.0
+
+
+func weak_point_active(block: Dictionary, now: float) -> bool:
+	## Point faible d'un gardien : fenêtre de 4 s toutes les 14 s, visible et frappable au doigt.
+	if String(block.get("kind", "")) != "boss":
+		return false
+	return fmod(maxf(0.0, now), 14.0) >= 10.0
+
+
+func weak_point_multiplier(block: Dictionary, now: float) -> float:
+	return 1.6 if weak_point_active(block, now) else 1.0
+
+
+func machine_mode(state: Dictionary, machine_id: String) -> String:
+	var raw := String(state.get("machine_modes", {}).get(machine_id, ""))
+	if not GameData.machine_mode_def(machine_id, raw).is_empty():
+		return raw
+	var modes = GameData.MACHINE_MODES.get(machine_id, [])
+	return String(modes[0].id) if modes is Array and modes.size() > 0 else ""
+
+
+func active_machine_mode_def(state: Dictionary, machine_id: String) -> Dictionary:
+	if machine_level(state, machine_id) <= 0:
+		return {}
+	return GameData.machine_mode_def(machine_id, machine_mode(state, machine_id))
+
+
+func set_machine_mode(state: Dictionary, machine_id: String, mode_id: String) -> bool:
+	if machine_level(state, machine_id) <= 0 or GameData.machine_mode_def(machine_id, mode_id).is_empty():
+		return false
+	var modes: Dictionary = state.get("machine_modes", {}) if state.get("machine_modes", {}) is Dictionary else {}
+	modes[machine_id] = mode_id
+	state["machine_modes"] = modes
+	return true
+
+
+func cycle_machine_mode(state: Dictionary, machine_id: String) -> bool:
+	if machine_level(state, machine_id) <= 0:
+		return false
+	var modes = GameData.MACHINE_MODES.get(machine_id, [])
+	if not (modes is Array) or modes.is_empty():
+		return false
+	var cur := machine_mode(state, machine_id)
+	var idx := 0
+	for i in modes.size():
+		if String(modes[i].id) == cur:
+			idx = i
+			break
+	return set_machine_mode(state, machine_id, String(modes[(idx + 1) % modes.size()].id))
+
+
+func machine_has_module(state: Dictionary, machine_id: String) -> bool:
+	return bool(state.get("machine_modules", {}).get(machine_id, false))
+
+
+func machine_module_output(state: Dictionary, machine_id: String) -> float:
+	if not machine_has_module(state, machine_id):
+		return 1.0
+	return float(GameData.module_def("optimisation").get("output_mult", 1.15))
+
+
+func machine_module_power(state: Dictionary, machine_id: String) -> float:
+	if not machine_has_module(state, machine_id):
+		return 1.0
+	return float(GameData.module_def("optimisation").get("power_mult", 0.90))
+
+
+func install_module(state: Dictionary, machine_id: String) -> bool:
+	if machine_level(state, machine_id) <= 0 or machine_has_module(state, machine_id):
+		return false
+	if int(state.get("module_kits", 0)) <= 0:
+		return false
+	state.module_kits = int(state.module_kits) - 1
+	var mods: Dictionary = state.get("machine_modules", {}) if state.get("machine_modules", {}) is Dictionary else {}
+	mods[machine_id] = true
+	state["machine_modules"] = mods
+	return true
+
+
+func _add_ore_stock(state: Dictionary, ore_id: String, qty: int) -> void:
+	if qty <= 0 or GameData.ore(ore_id).is_empty():
+		return
+	var stock: Dictionary = state.get("ore_stock", {}) if state.get("ore_stock", {}) is Dictionary else {}
+	var mined: Dictionary = state.get("ore_mined", {}) if state.get("ore_mined", {}) is Dictionary else {}
+	stock[ore_id] = clampi(int(stock.get(ore_id, 0)) + qty, 0, 1000000000)
+	mined[ore_id] = clampi(int(mined.get(ore_id, 0)) + qty, 0, 1000000000)
+	state["ore_stock"] = stock
+	state["ore_mined"] = mined
+
+
+func _add_ore_to_stock_only(state: Dictionary, ore_id: String, qty: int) -> void:
+	if qty <= 0 or GameData.ore(ore_id).is_empty():
+		return
+	var stock: Dictionary = state.get("ore_stock", {}) if state.get("ore_stock", {}) is Dictionary else {}
+	stock[ore_id] = clampi(int(stock.get(ore_id, 0)) + qty, 0, 1000000000)
+	state["ore_stock"] = stock
+
+
+func ore_stock_total(state: Dictionary) -> int:
+	var n := 0
+	for id in GameData.all_ore_ids():
+		n += int(state.get("ore_stock", {}).get(id, 0))
+	return n
+
+
+func ore_category_stock(state: Dictionary, category: String) -> int:
+	var n := 0
+	var stock: Dictionary = state.get("ore_stock", {}) if state.get("ore_stock", {}) is Dictionary else {}
+	for def in GameData.ORES:
+		if GameData.ore_category(def) == category:
+			n += int(stock.get(String(def.id), 0))
+	return n
+
+
+func _grant_ore_category(state: Dictionary, category: String, qty: int) -> Dictionary:
+	var ids: Array = []
+	for def in GameData.ORES:
+		if GameData.ore_category(def) == category:
+			ids.append(String(def.id))
+	var granted := {}
+	if ids.is_empty() or qty <= 0:
+		return granted
+	var start := posmod(int(state.get("block_serial", 0)), ids.size())
+	for i in qty:
+		var oid := String(ids[(start + i) % ids.size()])
+		_add_ore_to_stock_only(state, oid, 1)
+		granted[oid] = int(granted.get(oid, 0)) + 1
+	return granted
+
+
+func _consume_ore_category(state: Dictionary, category: String, qty: int) -> bool:
+	if qty <= 0:
+		return true
+	if ore_category_stock(state, category) < qty:
+		return false
+	var left := qty
+	var stock: Dictionary = state.get("ore_stock", {}) if state.get("ore_stock", {}) is Dictionary else {}
+	for def in GameData.ORES:
+		if left <= 0:
+			break
+		if GameData.ore_category(def) != category:
+			continue
+		var oid := String(def.id)
+		var have := int(stock.get(oid, 0))
+		var take := mini(have, left)
+		if take > 0:
+			stock[oid] = have - take
+			left -= take
+	state["ore_stock"] = stock
+	return left <= 0
+
+
+func recipe_lock_reason(state: Dictionary, id: String) -> String:
+	var def := GameData.recipe(id)
+	if def.is_empty():
+		return "Recette inconnue."
+	match String(def.get("unlock", "")):
+		"rare":
+			var found := false
+			for o in GameData.ORES:
+				if bool(o.rare) and int(state.get("collection", {}).get(String(o.id), 0)) > 0:
+					found = true
+					break
+			if not found:
+				return "Découvre un minerai rare."
+		"energetique":
+			if not bool(state.biomes_unlocked[2]):
+				return "Atteins l'Abîme Saphir."
+		"machines":
+			if machines_total(state) < 3:
+				return "Possède 3 améliorations de machines."
+		"faille":
+			if not bool(state.biomes_unlocked[5]):
+				return "Découvre la Faille Primordiale."
+	return ""
+
+
+func recipe_unlocked(state: Dictionary, id: String) -> bool:
+	return not GameData.recipe(id).is_empty() and recipe_lock_reason(state, id) == ""
+
+
+func recipe_cost(state: Dictionary, id: String) -> Dictionary:
+	var def := GameData.recipe(id)
+	var out := {}
+	if def.is_empty():
+		return out
+	var mult := doctrine_mod(state, "refine_cost_mult", 1.0)
+	var costs: Dictionary = def.get("cost", {})
+	for cat in costs.keys():
+		out[String(cat)] = maxi(1, int(ceil(float(costs[cat]) * mult)))
+	return out
+
+
+func refine_yield_multiplier(state: Dictionary) -> float:
+	var ym := doctrine_mod(state, "refine_yield", 1.0)
+	if machine_level(state, "refinery") > 0 and machine_mode(state, "refinery") == "specialise":
+			ym *= 1.10
+	return ym
+
+
+func recipe_output_info(state: Dictionary, id: String) -> Dictionary:
+	var def := GameData.recipe(id)
+	if def.is_empty():
+		return {"out": "", "amount": 0}
+	var ym := refine_yield_multiplier(state)
+	var out := String(def.out)
+	var amount := 1
+	match out:
+		"shards":
+			amount = maxi(1, int(round(normal_reward(state) * 12.0 * shards_multiplier(state) * ym)))
+		"research":
+			var b := int(state.current_biome)
+			var d := int(state.get("current_depth", 0))
+			amount = maxi(1, int(round(float(research_break_gain(state, b, d)) * 18.0 * ym)))
+		"crystal":
+			amount = maxi(1, int(round(2.0 * ym)))
+		"module":
+			amount = maxi(1, int(ceil(1.0 * ym - 0.01)))
+		"stardust":
+			amount = maxi(1, int(ceil(1.0 * ym - 0.01)))
+	return {"out": out, "amount": amount}
+
+
+func can_refine(state: Dictionary, id: String) -> bool:
+	if not recipe_unlocked(state, id):
+		return false
+	var costs := recipe_cost(state, id)
+	for cat in costs.keys():
+		if ore_category_stock(state, String(cat)) < int(costs[cat]):
+			return false
+	return not costs.is_empty()
+
+
+func refine(state: Dictionary, id: String) -> Dictionary:
+	if not can_refine(state, id):
+		return {"ok": false}
+	var costs := recipe_cost(state, id)
+	for cat in costs.keys():
+		if not _consume_ore_category(state, String(cat), int(costs[cat])):
+			return {"ok": false}
+	var info := recipe_output_info(state, id)
+	var amount := int(info.amount)
+	match String(info.out):
+		"shards":
+			_add_shards(state, amount)
+		"research":
+			_add_research(state, amount)
+		"crystal":
+			_add_crystals(state, amount)
+		"module":
+			state.module_kits = int(state.get("module_kits", 0)) + amount
+		"stardust":
+			_add_stardust(state, amount)
+	state.stats.ores_refined = int(state.stats.get("ores_refined", 0)) + 1
+	return {"ok": true, "out": String(info.out), "amount": amount}
+
+
+# ---------------------------------------------------------------------------
+# V3 — Spécialisations éternelles
+# ---------------------------------------------------------------------------
+
+func eternal_spec_level(state: Dictionary, id: String) -> int:
+	var def := GameData.eternal_spec(id)
+	if def.is_empty():
+		return 0
+	return clampi(int(state.get("eternal_specs", {}).get(id, 0)), 0, int(def.max_level))
+
+
+func eternal_spec_unlocked(state: Dictionary, id: String) -> bool:
+	return not GameData.eternal_spec(id).is_empty() and eternal_unlocked(state) and eternal_level(state) >= 1
+
+
+func eternal_spec_cost_info(state: Dictionary, id: String) -> Dictionary:
+	var def := GameData.eternal_spec(id)
+	if def.is_empty():
+		return {"level": 0, "next_level": 0, "maxed": true, "unlocked": false, "cores": 0, "research": 0}
+	var lvl := eternal_spec_level(state, id)
+	if lvl >= int(def.max_level):
+		return {"level": lvl, "next_level": lvl, "maxed": true, "unlocked": eternal_spec_unlocked(state, id), "cores": 0, "research": 0}
+	var factor := pow(float(def.growth), float(lvl))
+	return {
+		"level": lvl, "next_level": lvl + 1, "maxed": false,
+		"unlocked": eternal_spec_unlocked(state, id),
+		"cores": _capped_value(float(def.cost_cores) * factor, true),
+		"research": _capped_value(float(def.cost_research) * factor, true),
+	}
+
+
+func can_buy_eternal_spec(state: Dictionary, id: String) -> bool:
+	if not eternal_spec_unlocked(state, id):
+		return false
+	var info := eternal_spec_cost_info(state, id)
+	if bool(info.maxed):
+		return false
+	return int(state.get("cores", 0)) >= int(info.cores) and int(state.get("research", 0)) >= int(info.research)
+
+
+func buy_eternal_spec(state: Dictionary, id: String) -> bool:
+	if not can_buy_eternal_spec(state, id):
+		return false
+	var info := eternal_spec_cost_info(state, id)
+	state.cores = int(state.cores) - int(info.cores)
+	state.research = int(state.research) - int(info.research)
+	var specs: Dictionary = state.get("eternal_specs", {}) if state.get("eternal_specs", {}) is Dictionary else {}
+	specs[id] = int(info.next_level)
+	state["eternal_specs"] = specs
+	state.stats.specs_bought = int(state.stats.get("specs_bought", 0)) + 1
+	return true
+
+
+func eternal_has_any_spec(state: Dictionary) -> bool:
+	for def in GameData.ETERNAL_SPECS:
+		if eternal_spec_level(state, String(def.id)) > 0:
+			return true
+	return false
+
+
+func eternal_respec_cost(_state: Dictionary) -> int:
+	return int(GameData.ETERNAL_RESPEC_CORES)
+
+
+func can_respec_eternal_specs(state: Dictionary) -> bool:
+	return eternal_has_any_spec(state) and int(state.get("cores", 0)) >= eternal_respec_cost(state)
+
+
+func respec_eternal_specs(state: Dictionary) -> bool:
+	if not can_respec_eternal_specs(state):
+		return false
+	state.cores = int(state.cores) - eternal_respec_cost(state)
+	var specs := {}
+	for def in GameData.ETERNAL_SPECS:
+		specs[String(def.id)] = 0
+	state["eternal_specs"] = specs
+	return true
+
+
+# ---------------------------------------------------------------------------
+# V3 — Expéditions de la Faille
+# ---------------------------------------------------------------------------
+
+func _sanitize_expeditions(raw) -> Dictionary:
+	var out := {"wins": 0, "active": {}}
+	if not (raw is Dictionary):
+		return out
+	out.wins = clampi(int(raw.get("wins", 0)), 0, 1000000)
+	var active = raw.get("active", {})
+	if not (active is Dictionary) or active.is_empty():
+		return out
+	var seed_v := int(active.get("seed", -1))
+	if seed_v < 0 or seed_v > 2147483647:
+		return out
+	var diff := clampi(int(active.get("difficulty", 0)), 0, GameData.EXPEDITION_DIFFICULTIES.size() - 1)
+	var ddef := GameData.expedition_difficulty(diff)
+	var total := int(active.get("total", 0))
+	var idx := int(active.get("index", -1))
+	if total != int(ddef.rooms) or idx < 0 or idx >= total:
+		return out
+	var template = GameData.EXPEDITION_ROOMS.get(total, [])
+	if not (template is Array) or idx >= template.size():
+		return out
+	var kind := String(active.get("kind", ""))
+	var phase := String(active.get("phase", ""))
+	if kind != String(template[idx]) or phase not in ["combat", "buff"]:
+		return out
+	var hp := _safe_float(active.get("hp", 0.0), 0.0, 0.0, 1.0e15)
+	var max_hp := _safe_float(active.get("max_hp", 0.0), 0.0, 0.0, 1.0e15)
+	if kind == "reward":
+		if phase != "buff":
+			return out
+		var raw_opts = active.get("buff_options", [])
+		if not (raw_opts is Array) or raw_opts.is_empty() or raw_opts.size() > 3:
+			return out
+		var clean_opts := []
+		for o in raw_opts:
+			if not GameData.expedition_buff(String(o)).is_empty():
+				clean_opts.append(String(o))
+		if clean_opts.is_empty():
+			return out
+		active["buff_options"] = clean_opts
+		active["hp"] = 0.0
+		active["max_hp"] = 0.0
+	else:
+		if phase != "combat" or max_hp <= 0.0:
+			return out
+		active["hp"] = clampf(hp, 0.01, max_hp)
+		active["max_hp"] = max_hp
+	var raw_buffs = active.get("buffs", [])
+	var clean_buffs := []
+	if raw_buffs is Array:
+		for bid in raw_buffs:
+			if not GameData.expedition_buff(String(bid)).is_empty() and clean_buffs.size() < 30:
+				clean_buffs.append(String(bid))
+	active["buffs"] = clean_buffs
+	active["seed"] = seed_v
+	active["difficulty"] = diff
+	active["total"] = total
+	active["index"] = idx
+	active["kind"] = kind
+	active["phase"] = phase
+	active["name"] = String(active.get("name", "Salle"))
+	active["desc"] = String(active.get("desc", ""))
+	active["event_bonus"] = clampf(_safe_float(active.get("event_bonus", 1.0), 1.0, 1.0, 3.0), 1.0, 3.0)
+	out.active = active
+	return out
+
+
+func expeditions_unlocked(state: Dictionary) -> bool:
+	return bool(state.get("biomes_unlocked", [true])[5]) if state.get("biomes_unlocked", []).size() > 5 else false
+
+
+func expedition_wins(state: Dictionary) -> int:
+	var exp_state = state.get("expeditions", {})
+	if not (exp_state is Dictionary):
+		return 0
+	return clampi(int(exp_state.get("wins", 0)), 0, 1000000)
+
+
+func expedition_difficulty_unlocked(state: Dictionary, idx: int) -> bool:
+	if idx < 0 or idx >= GameData.EXPEDITION_DIFFICULTIES.size():
+		return false
+	if not expeditions_unlocked(state):
+		return false
+	return expedition_wins(state) >= int(GameData.expedition_difficulty(idx).get("unlock_wins", 0))
+
+
+func expedition_active(state: Dictionary) -> Dictionary:
+	var exp_state = state.get("expeditions", {})
+	if not (exp_state is Dictionary):
+		return {}
+	var active = exp_state.get("active", {})
+	return active if active is Dictionary else {}
+
+
+func _expedition_buff_mods(_state: Dictionary, active: Dictionary) -> Dictionary:
+	var mods := {"damage_mult": 1.0, "crit_add": 0.0, "crit_mult_add": 0.0, "guardian_mult": 1.0, "reward_mult": 1.0, "boss_hp_mult": 1.0}
+	var buffs = active.get("buffs", [])
+	if not (buffs is Array):
+		return mods
+	for bid in buffs:
+		match String(bid):
+			"pic":
+				mods.damage_mult = float(mods.damage_mult) * 1.60
+			"crit":
+				mods.crit_add = float(mods.crit_add) + 0.15
+				mods.crit_mult_add = float(mods.crit_mult_add) + 0.5
+			"gardien":
+				mods.guardian_mult = float(mods.guardian_mult) * 1.35
+			"butin":
+				mods.reward_mult = float(mods.reward_mult) * 1.30
+			"soin":
+				mods.boss_hp_mult = float(mods.boss_hp_mult) * 0.85
+			"elan":
+				mods.damage_mult = float(mods.damage_mult) * 1.15
+	return mods
+
+
+func expedition_reward_scale(state: Dictionary, difficulty_idx: int, active: Dictionary = {}) -> float:
+	var diff := GameData.expedition_difficulty(difficulty_idx)
+	var scale := float(diff.reward_mult)
+	scale *= doctrine_mod(state, "expedition_mult", 1.0)
+	scale *= 1.0 + 0.08 * float(eternal_spec_level(state, "exploration"))
+	if machine_level(state, "drone") > 0 and machine_mode(state, "drone") == "exploration":
+		scale *= 1.15
+	if not active.is_empty():
+		scale *= float(_expedition_buff_mods(state, active).reward_mult)
+	return scale
+
+
+func expedition_reward_preview(state: Dictionary, difficulty_idx: int) -> Dictionary:
+	var diff := GameData.expedition_difficulty(difficulty_idx)
+	var scale := expedition_reward_scale(state, difficulty_idx)
+	return {
+		"research": maxi(1, int(round(float(diff.research) * scale))),
+		"cores": maxi(1, int(round(float(diff.cores) * scale))),
+		"crystals": maxi(1, int(round(float(diff.crystals) * scale))),
+		"stardust": int(round(float(diff.stardust) * scale)),
+		"module_kits": int(diff.module_kits),
+		"rare_ores": 2,
+		"scale": scale,
+	}
+
+
+func _expedition_room_rng(active: Dictionary, index: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(active.get("seed", 0)) * 31 + index * 7919 + int(active.get("difficulty", 0)) * 104729
+	return rng
+
+
+func _expedition_enter_room(state: Dictionary, index: int) -> void:
+	var exp_state: Dictionary = state.expeditions
+	var active: Dictionary = exp_state.active
+	var diff_idx := int(active.difficulty)
+	var diff := GameData.expedition_difficulty(diff_idx)
+	var total := int(active.total)
+	var template: Array = GameData.EXPEDITION_ROOMS.get(total, [])
+	var i := clampi(index, 0, template.size() - 1)
+	var kind := String(template[i])
+	var rng := _expedition_room_rng(active, i)
+	active.index = i
+	active.kind = kind
+	active.event_bonus = 1.0
+	active.buff_options = []
+	var names: Array = GameData.EXPEDITION_ROOM_NAMES.get(kind, ["Salle"])
+	active.name = String(names[rng.randi_range(0, names.size() - 1)])
+	if kind == "reward":
+		active.phase = "buff"
+		active.hp = 0.0
+		active.max_hp = 0.0
+		var pool: Array = []
+		for def in GameData.EXPEDITION_BUFFS:
+			pool.append(String(def.id))
+		var opts: Array = []
+		for n in 3:
+			if pool.is_empty():
+				break
+			var pick := rng.randi_range(0, pool.size() - 1)
+			opts.append(pool[pick])
+			pool.remove_at(pick)
+		active.buff_options = opts
+		active.desc = "Choisis une amélioration temporaire pour la suite de l'expédition."
+		exp_state.active = active
+		return
+	active.phase = "combat"
+	var mods := _expedition_buff_mods(state, active)
+	var base_hp := maxf(1.0, pickaxe_damage(state))
+	var factor := 3.0
+	match kind:
+		"event": factor = 2.0
+		"guardian": factor = 5.0
+		"boss": factor = 8.0
+	var hp := base_hp * factor * float(diff.hp_mult)
+	if kind in ["guardian", "boss"]:
+		hp *= float(mods.boss_hp_mult)
+	hp = maxf(1.0, ceil(hp))
+	active.hp = hp
+	active.max_hp = hp
+	match kind:
+		"event":
+			active.event_bonus = 1.5
+			active.desc = "Un flux instable traverse la salle : le butin de cette salle est amplifié."
+		"guardian":
+			active.desc = "Un gardien mineur protège le passage. Frappe fort !"
+		"boss":
+			active.desc = "Le gardien majeur de l'expédition garde la sortie."
+		_:
+			active.desc = "Brise le filon pour avancer dans la Faille."
+	exp_state.active = active
+
+
+func expedition_start(state: Dictionary, difficulty_idx: int, seed_value: int = -1) -> bool:
+	if not expedition_difficulty_unlocked(state, difficulty_idx):
+		return false
+	if not expedition_active(state).is_empty():
+		return false
+	var diff := GameData.expedition_difficulty(difficulty_idx)
+	var seed_v := seed_value
+	if seed_v < 0:
+		seed_v = posmod(int(state.get("last_now", 0.0)) ^ (int(state.get("block_serial", 1)) * 7919), 2147483647)
+	var active := {
+		"seed": seed_v, "difficulty": clampi(difficulty_idx, 0, GameData.EXPEDITION_DIFFICULTIES.size() - 1),
+		"total": int(diff.rooms), "index": 0, "buffs": [], "buff_options": [],
+		"name": "", "desc": "", "kind": "", "phase": "combat", "hp": 0.0, "max_hp": 0.0, "event_bonus": 1.0,
+	}
+	var prev_wins := expedition_wins(state)
+	state["expeditions"] = {"wins": prev_wins, "active": active}
+	_expedition_enter_room(state, 0)
+	state.stats.expeditions_started = int(state.stats.get("expeditions_started", 0)) + 1
+	return true
+
+
+func _expedition_clear_room(state: Dictionary) -> Dictionary:
+	var exp_state: Dictionary = state.expeditions
+	var active: Dictionary = exp_state.active
+	var idx := int(active.index)
+	var total := int(active.total)
+	var diff_idx := int(active.difficulty)
+	var kind := String(active.kind)
+	var diff := GameData.expedition_difficulty(diff_idx)
+	var scale := expedition_reward_scale(state, diff_idx, active) * float(active.get("event_bonus", 1.0))
+	var is_final := idx >= total - 1
+	var loot := {"research": 0, "cores": 0, "crystals": 0, "stardust": 0, "module_kits": 0, "ores": {}}
+	if is_final:
+		var research := maxi(1, int(round(float(diff.research) * scale)))
+		var cores := maxi(1, int(round(float(diff.cores) * scale)))
+		var crystals := maxi(1, int(round(float(diff.crystals) * scale)))
+		var stardust := maxi(0, int(round(float(diff.stardust) * scale)))
+		var kits := int(diff.module_kits)
+		_add_research(state, research)
+		_add_cores(state, cores)
+		_add_crystals(state, crystals)
+		_add_stardust(state, stardust)
+		state.module_kits = int(state.get("module_kits", 0)) + kits
+		var granted := _grant_ore_category(state, "rare", 2)
+		loot = {"research": research, "cores": cores, "crystals": crystals, "stardust": stardust, "module_kits": kits, "ores": granted}
+		exp_state.wins = int(exp_state.get("wins", 0)) + 1
+		exp_state.active = {}
+		state.stats.expeditions_completed = int(state.stats.get("expeditions_completed", 0)) + 1
+		return {"completed": true, "index": idx, "total": total, "kind": kind, "loot": loot}
+	var r_gain := maxi(1, int(round((2.0 + float(diff_idx)) * scale)))
+	var c_gain := 0
+	if kind in ["guardian", "event"]:
+		c_gain = maxi(1, int(round((0.5 + 0.4 * float(diff_idx)) * scale)))
+	_add_research(state, r_gain)
+	if c_gain > 0:
+		_add_cores(state, c_gain)
+	var granted := _grant_ore_category(state, "rare" if kind == "event" else "commun", 2 if kind == "event" else 1)
+	loot = {"research": r_gain, "cores": c_gain, "crystals": 0, "stardust": 0, "module_kits": 0, "ores": granted}
+	exp_state.active = active
+	_expedition_enter_room(state, idx + 1)
+	return {"completed": false, "index": idx, "total": total, "kind": kind, "loot": loot}
+
+
+func expedition_choose_buff(state: Dictionary, option_index: int) -> bool:
+	var active := expedition_active(state)
+	if active.is_empty() or String(active.get("phase", "")) != "buff":
+		return false
+	var opts = active.get("buff_options", [])
+	if not (opts is Array) or option_index < 0 or option_index >= opts.size():
+		return false
+	var bid := String(opts[option_index])
+	if GameData.expedition_buff(bid).is_empty():
+		return false
+	var buffs = active.get("buffs", [])
+	if not (buffs is Array):
+		buffs = []
+	buffs.append(bid)
+	active["buffs"] = buffs
+	active["buff_options"] = []
+	state.expeditions.active = active
+	_expedition_enter_room(state, int(active.index) + 1)
+	return true
+
+
+func expedition_strike(state: Dictionary, rng: RandomNumberGenerator = null, now: float = -1.0) -> Dictionary:
+	var result := {"ok": false}
+	var active := expedition_active(state)
+	if active.is_empty() or String(active.get("phase", "")) != "combat":
+		return result
+	if rng == null:
+		rng = RandomNumberGenerator.new()
+		rng.randomize()
+	var mods := _expedition_buff_mods(state, active)
+	var crit := rng.randf() < clampf(crit_chance(state) + float(mods.crit_add), 0.0, GameData.MAX_CRIT_CHANCE)
+	var dmg := pickaxe_damage(state) * float(mods.damage_mult)
+	if crit:
+		dmg *= crit_multiplier(state) + float(mods.crit_mult_add)
+	var kind := String(active.kind)
+	if kind in ["guardian", "boss"]:
+		dmg *= float(mods.guardian_mult)
+	var weak := false
+	if kind in ["guardian", "boss"] and now >= 0.0 and fmod(maxf(0.0, now), 14.0) >= 10.0:
+		weak = true
+		dmg *= 1.6
+	var hp_before := float(active.hp)
+	var hp_after := maxf(0.0, hp_before - dmg)
+	var applied := hp_before - hp_after
+	active.hp = hp_after
+	state.stats.taps = int(state.stats.taps) + 1
+	state.stats.damage_dealt = float(state.stats.get("damage_dealt", 0.0)) + applied
+	if state.get("daily", {}) is Dictionary:
+		state.daily.taps = int(state.daily.get("taps", 0)) + 1
+	if crit:
+		state.stats.crits = int(state.stats.crits) + 1
+		if state.get("daily", {}) is Dictionary:
+			state.daily.crits = int(state.daily.get("crits", 0)) + 1
+	if weak:
+		state.stats.weak_points_hit = int(state.stats.get("weak_points_hit", 0)) + 1
+	result = {
+		"ok": true, "damage": applied, "crit": crit, "weak_point": weak, "hp": hp_after, "max_hp": float(active.max_hp),
+		"kind": kind, "phase": "combat", "broke": false, "completed": false, "loot": {},
+		"index": int(active.index), "total": int(active.total), "name": String(active.name), "desc": String(active.desc),
+	}
+	if hp_after > 0.001:
+		state.expeditions.active = active
+		return result
+	var cleared := _expedition_clear_room(state)
+	result["broke"] = true
+	result["loot"] = cleared.loot
+	result["completed"] = bool(cleared.completed)
+	var after_active := expedition_active(state)
+	if not after_active.is_empty():
+		result["phase"] = String(after_active.phase)
+		result["kind"] = String(after_active.kind)
+		result["name"] = String(after_active.name)
+		result["desc"] = String(after_active.desc)
+		result["hp"] = float(after_active.hp)
+		result["max_hp"] = float(after_active.max_hp)
+		result["index"] = int(after_active.index)
+		result["buff_options"] = (after_active.get("buff_options", []) as Array).duplicate()
+	else:
+		result["phase"] = "done"
+	return result
+
+
+func expedition_abandon(state: Dictionary) -> bool:
+	if expedition_active(state).is_empty():
+		return false
+	state.expeditions = {"wins": expedition_wins(state), "active": {}}
+	return true
+
+
+func recommended_action(state: Dictionary) -> String:
+	## Prochaine étape utile, affichée dans le tableau de bord.
+	var active := expedition_active(state)
+	if not active.is_empty():
+		if String(active.get("phase", "")) == "buff":
+			return "Choisis un bonus temporaire pour poursuivre ton expédition."
+		return "Ton expédition attend tes frappes dans l'onglet Défis."
+	if can_unlock_any_biome(state):
+		return "Un nouveau sanctuaire est accessible sur la carte."
+	if can_buy_any_upgrade(state):
+		return "Tu peux améliorer ton pic dans la Forge."
+	var spec_ready := false
+	for def in GameData.ETERNAL_SPECS:
+		if can_buy_eternal_spec(state, String(def.id)):
+			spec_ready = true
+			break
+	if can_buy_any_machine(state) or can_buy_any_tech(state) or can_buy_eternal(state) or spec_ready:
+		return "Ton empire peut s'agrandir dans l'onglet Empire."
+	if can_refine_any_relic(state):
+		return "Une relique peut être affinée dans l'onglet Reliques."
+	var refine_ready := false
+	for def in GameData.REFINERY_RECIPES:
+		if can_refine(state, String(def.id)):
+			refine_ready = true
+			break
+	if refine_ready:
+		return "Ton stock de minerais peut être transformé dans l'atelier de l'Empire."
+	if expeditions_unlocked(state):
+		return "Une expédition de la Faille est disponible dans l'onglet Défis."
+	if can_prestige(state):
+		return "Tu peux renaître pour gagner de la poussière stellaire."
+	var taps_done := _safe_int(state.get("stats", {}).get("taps", 0)) if state.get("stats", {}) is Dictionary else 0
+	if not bool(state.get("tutorial_seen", false)) and taps_done < 3:
+		return "Frappe le cristal pour commencer à miner."
+	return "Enchaîne les filons et remplis ta jauge de Ruée."

@@ -85,6 +85,16 @@ func _find_named_button(node: Node, a11y_name: String) -> Button:
 	return null
 
 
+func _find_button_named_prefix(node: Node, prefix: String) -> Button:
+	if node is Button and String((node as Button).accessibility_name).begins_with(prefix):
+		return node as Button
+	for child in node.get_children():
+		var found := _find_button_named_prefix(child, prefix)
+		if found != null:
+			return found
+	return null
+
+
 func _collect_buttons(node: Node, out: Array) -> void:
 	if node is Button:
 		out.append(node)
@@ -413,12 +423,18 @@ func _run() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_check(main.toast_backdrop != null and not main.toast_backdrop.visible, "bandeau de toast masqué sans notification")
+	# Isole le test des toasts automatiques du jeu (indices, événements) pendant l'attente.
+	Game.set_process(false)
+	main.set_process(false)
 	main._toast("Toast de test", "info", 0.05)
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_check(main.toast_backdrop.visible, "bandeau opaque affiché derrière un toast sur un panneau")
 	await get_tree().create_timer(0.9).timeout
+	await get_tree().process_frame
 	_check(not main.toast_backdrop.visible, "bandeau masqué après disparition du toast")
+	main.set_process(true)
+	Game.set_process(true)
 
 	# Codex dans l'onglet Reliques.
 	Game.state.collection["aube_0_0"] = 1
@@ -740,6 +756,228 @@ func _run() -> void:
 	_check(main._modal_open and main._modal_kind == "offline", "modale hors-ligne ouverte")
 	_check(_node_has_text(main.modal_layer, "Savoir +120") and _node_has_text(main.modal_layer, "Noyaux +4") and _node_has_text(main.modal_layer, "Limite : 12 h"), "butin hors-ligne enrichi affiché")
 	main.close_modal()
+	await get_tree().process_frame
+
+	# V3 : atelier, modes et modules des machines, spécialisations éternelles.
+	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._recommend_label != null and main._recommend_label.is_visible_in_tree() and main._recommend_label.text == Game.logic.recommended_action(Game.state) and main._recommend_label.text != "", "recommandation contextuelle affichée dans le HUD")
+	Game.state.shards = 500
+	Game.state.research = 100000
+	Game.state.cores = 1000
+	main._refresh_hud(true)
+	await get_tree().process_frame
+	_check(main._recommend_label.text == Game.logic.recommended_action(Game.state) and main._recommend_label.text.contains("Forge"), "recommandation actualisée quand une amélioration est abordable")
+	Game.state.machines["drill"] = 2
+	Game.state.machines["reactor"] = 12
+	Game.state.module_kits = 1
+	for o in GameData.ORES:
+		if GameData.ore_category(o) == "commun":
+			Game.logic._add_ore_stock(Game.state, String(o.id), 30)
+	main.show_tab("empire")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	main._on_switch_empire_subtab("machines")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var mode_btn := _find_named_button(main.panels_root, "Mode de Foreuse sismique")
+	_check(mode_btn != null and mode_btn.text == "Mode : Perforation" and not mode_btn.disabled and mode_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "mode de machine affiché et actionnable")
+	_check(_node_has_text(main.panels_root, "BILAN ÉNERGÉTIQUE") and _node_has_text(main.panels_root, "Foreuse sismique Niv. 2") and _node_has_text(main.panels_root, "énergie"), "bilan énergétique détaillé par machine")
+	if mode_btn != null:
+		mode_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.machine_mode(Game.state, "drill") == "brise_armure" and _node_has_text(main.panels_root, "Mode · Brise-armure :"), "cycle de mode depuis l'Empire")
+	var mod_btn := _find_named_button(main.panels_root, "Installer un module sur Foreuse sismique")
+	_check(mod_btn != null and not mod_btn.disabled, "bouton d'installation de module disponible")
+	if mod_btn != null:
+		mod_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.machine_has_module(Game.state, "drill") and int(Game.state.module_kits) == 0 and _node_has_text(main.panels_root, "Module d'optimisation installé") and _node_has_text(main.panels_root, "Module installé"), "module installé depuis l'interface")
+	main._on_switch_empire_subtab("atelier")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "STOCK DE MINERAIS") and _node_has_text(main.panels_root, "RECETTES DE RAFFINAGE") and _node_has_text(main.panels_root, "Cristaux communs"), "atelier de raffinage affiché")
+	var locked_recipe := _find_named_button(main.panels_root, "Recette Concentration de savoir")
+	_check(locked_recipe != null and locked_recipe.disabled and _node_has_text(main.panels_root, "Verrouillée"), "recette verrouillée avant découverte d'un minerai rare")
+	var refine_btn := _find_named_button(main.panels_root, "Recette Fonte d'éclats")
+	var stock_before: int = Game.logic.ore_category_stock(Game.state, "commun")
+	var shards_before := int(Game.state.shards)
+	_check(refine_btn != null and not refine_btn.disabled and refine_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "bouton de raffinage disponible")
+	if refine_btn != null:
+		refine_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(int(Game.state.shards) > shards_before and Game.logic.ore_category_stock(Game.state, "commun") == stock_before - 12 and int(Game.state.stats.ores_refined) == 1, "fonte d'éclats réalisée depuis l'atelier")
+	_check(_node_has_text(main.toast_layer, "Fonte d'éclats : +"), "toast de raffinage affiché")
+	main._on_switch_empire_subtab("eternity")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "SPÉCIALISATIONS ÉTERNELLES") and _node_has_text(main.panels_root, "Spécialisations verrouillées") and _find_named_button(main.panels_root, "Spécialisation Origine") == null, "spécialisations verrouillées avant la Forge primordiale")
+	Game.state.seals["eveil_faille"] = 1
+	main._on_buy_eternal()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var spec_btn := _find_named_button(main.panels_root, "Spécialisation Origine")
+	_check(Game.logic.eternal_level(Game.state) == 1 and spec_btn != null and not spec_btn.disabled, "spécialisation achetable après la Forge niveau 1")
+	if spec_btn != null:
+		spec_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.eternal_spec_level(Game.state, "origine") == 1 and _node_has_text(main.panels_root, "1 / 3"), "spécialisation Origine achetée depuis l'interface")
+	var respec_btn := _find_named_button(main.panels_root, "Réinitialiser les spécialisations éternelles")
+	_check(respec_btn != null and not respec_btn.disabled, "réinitialisation des spécialisations disponible")
+	if respec_btn != null:
+		respec_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.eternal_spec_level(Game.state, "origine") == 0 and _node_has_text(main.toast_layer, "Spécialisations éternelles réinitialisées"), "spécialisations réinitialisées depuis l'interface")
+	Game.state.eternal_specs["origine"] = int(GameData.eternal_spec("origine").max_level)
+	Game.state.cores = 1000
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "Niveau max") and _find_named_button(main.panels_root, "Spécialisation Origine") == null, "spécialisation au niveau maximum")
+
+	# V3 : doctrines dans les Étoiles et au moment de la Renaissance.
+	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
+	await get_tree().process_frame
+	await get_tree().process_frame
+	main.show_tab("stars")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "DOCTRINES DE L'EMPIRE") and _node_has_text(main.panels_root, "Cycle neutre"), "doctrines affichées dans les Étoiles")
+	var doc_btn := _find_named_button(main.panels_root, "Doctrine Destructeur")
+	_check(doc_btn != null and not doc_btn.disabled and doc_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "bouton de doctrine actionnable")
+	if doc_btn != null:
+		doc_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(String(Game.state.doctrine) == "destructeur" and _node_has_text(main.panels_root, "Active : Doctrine du Destructeur") and _node_has_text(main.toast_layer, "Doctrine appliquée"), "doctrine appliquée avant la première Renaissance")
+	Game.state.stats.prestiges = 1
+	Game.state.run_shards_earned = Game.logic.prestige_threshold(Game.state)
+	main._on_prestige_pressed()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._modal_open and main._modal_kind == "prestige_confirm" and _node_has_text(main.modal_layer, "Doctrine du prochain cycle"), "choix de doctrine proposé dans la confirmation de Renaissance")
+	var modal_doc_btn := _find_named_button(main.modal_layer, "Doctrine Industriel")
+	_check(modal_doc_btn != null and not modal_doc_btn.disabled, "doctrine du prochain cycle sélectionnable dans la modale")
+	if modal_doc_btn != null:
+		modal_doc_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(String(Game.state.next_doctrine) == "industriel" and String(Game.state.doctrine) == "destructeur" and _node_has_text(main.modal_layer, "Doctrine du prochain cycle : Doctrine de l'Industriel") and main._modal_open, "doctrine suivante choisie sans casser le cycle actif")
+	main.close_modal()
+	await get_tree().process_frame
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "Prochaine Renaissance : Doctrine de l'Industriel") and _find_button(main.panels_root, "Revenir au cycle neutre") != null, "prochaine doctrine et retour au cycle neutre affichés")
+
+	# V3 : tableau de bord, expéditions (verrou, partie complète, abandon), passif de biome, point faible.
+	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
+	await get_tree().process_frame
+	await get_tree().process_frame
+	main.show_tab("quests")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "TABLEAU DE BORD") and _node_has_text(main.panels_root, "Prochaine étape") and _node_has_text(main.panels_root, "EXPÉDITIONS DE LA FAILLE") and _node_has_text(main.panels_root, "Expéditions verrouillées") and _find_named_button(main.panels_root, "Expéditions de la Faille") == null, "tableau de bord et expéditions verrouillées affichés")
+	Game.state.biomes_unlocked[5] = true
+	Game.state.seals["eveil_faille"] = 1
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var exp_open := _find_named_button(main.panels_root, "Expéditions de la Faille")
+	_check(_node_has_text(main.panels_root, "Expéditions disponibles") and exp_open != null and exp_open.custom_minimum_size.y >= UiKit.TOUCH_MIN, "expéditions ouvertes après l'Éveil de la Faille")
+	if exp_open != null:
+		exp_open.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var locked_exp := _find_named_button(main.modal_layer, "Lancer l'expédition " + String(GameData.expedition_difficulty(2).name))
+	_check(main._modal_open and main._modal_kind == "expedition" and _node_has_text(main.modal_layer, "Exploration") and _node_has_text(main.modal_layer, "5 salles") and _node_has_text(main.modal_layer, "minerais rares") and locked_exp != null and locked_exp.disabled, "modale des expéditions : Exploration ouverte, minerais rares, difficulté suivante verrouillée")
+	var exp_start := _find_named_button(main.modal_layer, "Lancer l'expédition Exploration")
+	_check(exp_start != null and not exp_start.disabled, "bouton de lancement d'expédition disponible")
+	if exp_start != null:
+		exp_start.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var strike_btn := _find_named_button(main.modal_layer, "Frapper la salle d'expédition")
+	_check(not Game.logic.expedition_active(Game.state).is_empty() and main._modal_open and _node_has_text(main.modal_layer, "Salle 1 / 5") and strike_btn != null and strike_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN and _find_named_button(main.modal_layer, "Abandonner l'expédition") != null, "première salle d'expédition affichée")
+	var exp_guard := 0
+	var exp_buff_seen := false
+	var exp_strike_pressed := false
+	while exp_guard < 300 and not Game.logic.expedition_active(Game.state).is_empty() and main._modal_open:
+		exp_guard += 1
+		var exp_act: Dictionary = Game.logic.expedition_active(Game.state)
+		if String(exp_act.get("phase", "")) == "buff":
+			if not exp_buff_seen:
+				exp_buff_seen = true
+				var buff_btn := _find_button_named_prefix(main.modal_layer, "Bonus ")
+				_check(buff_btn != null and (exp_act.get("buff_options", []) as Array).size() == 3, "trois bonus temporaires proposés dans la modale")
+				if buff_btn != null:
+					buff_btn.pressed.emit()
+			else:
+				main._on_expedition_buff(0)
+		else:
+			if not exp_strike_pressed:
+				exp_strike_pressed = true
+				var cur_strike := _find_named_button(main.modal_layer, "Frapper la salle d'expédition")
+				if cur_strike != null:
+					cur_strike.pressed.emit()
+			else:
+				main._on_expedition_strike()
+	_check(exp_buff_seen and exp_strike_pressed and exp_guard < 300 and Game.logic.expedition_active(Game.state).is_empty() and not main._modal_open and Game.logic.expedition_wins(Game.state) == 1, "expédition Exploration terminée de bout en bout depuis l'interface")
+	_check(_node_has_text(main.toast_layer, "Expédition terminée"), "toast de fin d'expédition affiché")
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	exp_open = _find_named_button(main.panels_root, "Expéditions de la Faille")
+	_check(_node_has_text(main.panels_root, "Victoires : 1") and exp_open != null, "victoire d'expédition visible dans les Défis")
+	if exp_open != null:
+		exp_open.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var exp_start2 := _find_named_button(main.modal_layer, "Lancer l'expédition Exploration")
+	if exp_start2 != null:
+		exp_start2.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var strike_btn2 := _find_named_button(main.modal_layer, "Frapper la salle d'expédition")
+	if strike_btn2 != null:
+		strike_btn2.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var abandon_btn := _find_named_button(main.modal_layer, "Abandonner l'expédition")
+	if abandon_btn != null:
+		abandon_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.expedition_active(Game.state).is_empty() and Game.logic.expedition_wins(Game.state) == 1 and main._modal_open and _find_named_button(main.modal_layer, "Lancer l'expédition Exploration") != null and _node_has_text(main.toast_layer, "Expédition abandonnée"), "expédition abandonnée depuis la modale, victoires conservées")
+	main.close_modal()
+	await get_tree().process_frame
+	main._open_modal("biomes")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.modal_layer, "Passif · Résonance solaire") and _node_has_text(main.modal_layer, "Minerais +15 %"), "passif du sanctuaire affiché dans la carte")
+	main.close_modal()
+	await get_tree().process_frame
+	main.show_tab("mine")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	main.set_process(false)
+	Game.state.block = Game.logic._make_block(0, "boss", 1, 0)
+	Game.state.block.hp = float(Game.state.block.max_hp)
+	main.mine_view.current_time = 10.5
+	main.mine_view._process(0.016)
+	await get_tree().process_frame
+	_check(main.mine_view._weak_label.visible and _node_has_text(main.mine_view, "✦ POINT FAIBLE · ×1,6 ✦"), "indicateur de point faible visible pendant la fenêtre dorée")
+	main.mine_view.current_time = 5.0
+	main.mine_view._process(0.016)
+	await get_tree().process_frame
+	_check(not main.mine_view._weak_label.visible, "indicateur de point faible masqué hors fenêtre")
+	main.set_process(true)
 	await get_tree().process_frame
 
 	# Réinitialisation.

@@ -15,6 +15,7 @@ const PROFILES := {
 }
 
 const DURATIONS := {"1h": 3600.0, "24h": 86400.0, "7d": 604800.0}
+const PROFILE_DOCTRINES := {"active": "destructeur", "hybrid": "alchimiste", "occasional": "prospecteur", "idle": "industriel"}
 
 var logic
 var rng: RandomNumberGenerator
@@ -36,21 +37,91 @@ func _initialize() -> void:
 			rng = RandomNumberGenerator.new()
 			rng.seed = 20261217 + hash(pname) % 1000 + 999
 			out.runs["%s_cycles" % pname] = _simulate(pname, 30.0 * 86400.0, 3)
+	# Couche Monte-Carlo reproductible : 50 graines par profil sur 6 h (les runs longs restent déterministes).
+	var seeds := 50
+	var env_seeds := OS.get_environment("SIM_SEEDS")
+	if env_seeds != "":
+		seeds = int(env_seeds)
+	elif quick:
+		seeds = 0
+	var mc_hours := 6.0
+	var env_mc_hours := OS.get_environment("SIM_MC_HOURS")
+	if env_mc_hours != "":
+		mc_hours = float(env_mc_hours)
+	if seeds > 0:
+		var mc_out := {"seeds": seeds, "horizon_hours": mc_hours, "profiles": {}}
+		for pname in profiles:
+			var samples: Array = []
+			for i in seeds:
+				rng = RandomNumberGenerator.new()
+				rng.seed = 20261218 + i * 7919 + absi(hash(pname)) % 100003
+				samples.append(_simulate(pname, mc_hours * 3600.0, 0))
+			var agg: Dictionary = _aggregate_samples(samples)
+			mc_out.profiles[pname] = agg
+			var m: Dictionary = agg.metrics
+			printerr("MC %-10s n=%2d h=%.0f biome p10/p50/p90=%s/%s/%s depth=%s/%s/%s techs=%s/%s/%s collection=%s/%s/%s first_prestige p50=%s (%.0f%%) exp p50=%s blocage max p50=%ss sans achat p50=%ss" % [
+				pname, seeds, mc_hours, str(m.max_biome.p10), str(m.max_biome.p50), str(m.max_biome.p90),
+				str(m.max_depth.p10), str(m.max_depth.p50), str(m.max_depth.p90),
+				str(m.techs.p10), str(m.techs.p50), str(m.techs.p90),
+				str(m.collection.p10), str(m.collection.p50), str(m.collection.p90),
+				str(m.first_prestige_s.p50), 100.0 * float(m.first_prestige_s.reached) / float(seeds),
+				str(m.expeditions_done.p50), str(m.stall_max_s.p50), str(m.no_purchase_s.p50)
+			])
+		out["multi_seed"] = mc_out
 	# Tableau lisible sur stderr pour ne pas polluer le JSON.
 	var keys: Array = out.runs.keys()
 	for k in keys:
 		var r: Dictionary = out.runs[k]
-		printerr("%-18s sim=%7.1fh prest=%2d first=%7.1fs biome=%d depth=%d techs=%2d mach=%2d forge=%2d defis=%2d puits=%2d savoir=%s noyaux=%s hors-ligne=%s" % [
+		printerr("%-18s sim=%7.1fh prest=%2d first=%7.1fs biome=%d depth=%d techs=%2d mach=%2d forge=%2d defis=%2d puits=%2d savoir=%s noyaux=%s hors-ligne=%s doc=%s exp=%d modules=%d blocage=%.0fs" % [
 			k, float(r.simulated_seconds) / 3600.0, int(r.prestiges), float(r.first_prestige_s),
 			int(r.max_biome), int(r.max_depth), int(r.techs), int(r.machines),
-			int(r.eternal_level), int(r.challenge_tier), int(r.stardust_well_level), str(r.research), str(r.cores), str(r.offline_shards)
+			int(r.eternal_level), int(r.challenge_tier), int(r.stardust_well_level), str(r.research), str(r.cores), str(r.offline_shards),
+			str(r.doctrine), int(r.expeditions_done), int(r.modules_installed), float(r.stall_max_s)
 		])
 	print(JSON.stringify(out, "  "))
 	quit(0)
 
 
+func _percentile(sorted_vals: Array, p: float) -> float:
+	if sorted_vals.is_empty():
+		return 0.0
+	var idx := clampi(int(round(float(sorted_vals.size() - 1) * p)), 0, sorted_vals.size() - 1)
+	return float(sorted_vals[idx])
+
+
+func _metric_stats(samples: Array, field: String, time_metric: bool = false) -> Dictionary:
+	var vals: Array = []
+	for sample in samples:
+		var v := float((sample as Dictionary).get(field, -1.0))
+		if time_metric and v < 0.0:
+			continue
+		vals.append(v)
+	vals.sort()
+	var mean := 0.0
+	for v in vals:
+		mean += float(v)
+	if not vals.is_empty():
+		mean /= float(vals.size())
+	return {
+		"n": vals.size(), "reached": vals.size(), "mean": snappedf(mean, 0.1),
+		"p10": snappedf(_percentile(vals, 0.10), 0.1), "p25": snappedf(_percentile(vals, 0.25), 0.1),
+		"p50": snappedf(_percentile(vals, 0.50), 0.1), "p75": snappedf(_percentile(vals, 0.75), 0.1),
+		"p90": snappedf(_percentile(vals, 0.90), 0.1),
+	}
+
+
+func _aggregate_samples(samples: Array) -> Dictionary:
+	var metrics := {}
+	for field in ["max_biome", "max_depth", "collection", "techs", "machines", "prestiges", "research", "cores", "expeditions_done", "stall_max_s", "stall_total_s", "no_purchase_s", "offline_shards", "ores_refined", "modules_installed"]:
+		metrics[field] = _metric_stats(samples, field)
+	for field in ["first_prestige_s", "first_biome_s", "first_depth_s"]:
+		metrics[field] = _metric_stats(samples, field, true)
+	return {"metrics": metrics}
+
+
 func _new_profile_state(profile: String) -> Dictionary:
 	var s: Dictionary = logic.new_state(0.0, TODAY, YESTERDAY)
+	logic.choose_doctrine(s, String(PROFILE_DOCTRINES.get(profile, "")))
 	return s
 
 
@@ -252,7 +323,130 @@ func _spend(s: Dictionary, profile: String, observe: Dictionary) -> void:
 	var eternal_guard := 0
 	while eternal_guard < 3 and logic.buy_eternal(s):
 		eternal_guard += 1
+	# 8. V3 : modes de machines, atelier, modules et spécialisations éternelles.
+	_apply_profile_setup(s, profile, observe)
+	# 9. V3 : une expédition résolue par demi-heure simulée une fois la Faille ouverte.
+	_run_expedition_if_ready(s, profile, observe)
 	_observe(s, observe)
+
+
+func _apply_profile_setup(s: Dictionary, profile: String, observe: Dictionary) -> void:
+	# Modes de machines choisis selon le profil (coût d'opportunité réel).
+	var modes := {
+		"active": {"drill": "perforation", "extractor": "rendement", "conveyor": "rapide", "refinery": "noyaux", "drone": "recherche", "reactor": "capacite"},
+		"hybrid": {"drill": "brise_armure", "extractor": "rendement", "conveyor": "optimisation", "refinery": "rendement", "drone": "recherche", "reactor": "capacite"},
+		"occasional": {"drill": "brise_armure", "extractor": "rendement", "conveyor": "tri", "refinery": "rendement", "drone": "recherche", "reactor": "rendement"},
+		"idle": {"drill": "brise_armure", "extractor": "rendement", "conveyor": "optimisation", "refinery": "noyaux", "drone": "recherche", "reactor": "rendement"},
+	}
+	var profile_modes: Dictionary = modes.get(profile, {})
+	for mid in profile_modes.keys():
+		if logic.machine_level(s, String(mid)) > 0 and logic.machine_mode(s, String(mid)) != String(profile_modes[mid]):
+			logic.set_machine_mode(s, String(mid), String(profile_modes[mid]))
+	# Atelier : assembler des modules dès que possible, puis les installer.
+	var kit_goal := 1 + int(logic.machines_total(s)) / 2
+	var craft_guard := 0
+	while craft_guard < 2 and int(s.get("module_kits", 0)) < kit_goal and logic.can_refine(s, "module"):
+		logic.refine(s, "module")
+		craft_guard += 1
+	for mid in ["drill", "extractor", "refinery", "drone", "conveyor", "reactor"]:
+		if int(s.get("module_kits", 0)) > 0 and logic.machine_level(s, mid) > 0 and not logic.machine_has_module(s, mid):
+			if logic.install_module(s, mid):
+				observe["modules_installed"] = int(observe.get("modules_installed", 0)) + 1
+	if logic.can_refine(s, "primordiale"):
+		logic.refine(s, "primordiale")
+	# Fonte du surplus de cristaux communs uniquement (pour ne pas assécher les modules).
+	var refine_guard := 0
+	while refine_guard < 2 and logic.can_refine(s, "eclats") and logic.ore_category_stock(s, "commun") >= 60:
+		logic.refine(s, "eclats")
+		refine_guard += 1
+	# Spécialisations éternelles : achat seulement avec un excédent confortable.
+	var spec_order := ["origine"]
+	if profile == "active":
+		spec_order = ["destruction", "origine", "exploration", "industrie"]
+	elif profile == "idle":
+		spec_order = ["industrie", "origine", "destruction", "exploration"]
+	elif profile == "occasional":
+		spec_order = ["exploration", "industrie", "origine", "destruction"]
+	else:
+		spec_order = ["origine", "exploration", "industrie", "destruction"]
+	for sid in spec_order:
+		if not logic.eternal_spec_unlocked(s, String(sid)) or not logic.can_buy_eternal_spec(s, String(sid)):
+			continue
+		var info: Dictionary = logic.eternal_spec_cost_info(s, String(sid))
+		if int(s.research) >= int(info.research) * 3 and int(s.cores) >= int(info.cores) * 3:
+			if logic.buy_eternal_spec(s, String(sid)):
+				observe["specs_bought"] = int(observe.get("specs_bought", 0)) + 1
+				break
+
+
+func _run_expedition_if_ready(s: Dictionary, _profile: String, observe: Dictionary) -> void:
+	if not logic.expeditions_unlocked(s):
+		return
+	if clock_now < float(observe.get("next_expedition_t", 0.0)):
+		return
+	if not logic.expedition_active(s).is_empty():
+		return
+	var diff_idx := 0
+	for i in GameData.EXPEDITION_DIFFICULTIES.size():
+		if logic.expedition_difficulty_unlocked(s, i):
+			diff_idx = i
+	var seed_value := 730000 + int(observe.get("expeditions_done", 0)) * 97 + int(clock_now) % 100000
+	if not logic.expedition_start(s, diff_idx, seed_value):
+		return
+	var guard := 0
+	while guard < 400 and not logic.expedition_active(s).is_empty():
+		guard += 1
+		var act: Dictionary = logic.expedition_active(s)
+		if String(act.get("phase", "")) == "buff":
+			logic.expedition_choose_buff(s, 0)
+		else:
+			logic.expedition_strike(s, rng, clock_now + 1.0)
+	if logic.expedition_active(s).is_empty():
+		observe["expeditions_done"] = int(observe.get("expeditions_done", 0)) + 1
+	else:
+		logic.expedition_abandon(s)
+	observe["next_expedition_t"] = clock_now + 1800.0
+
+
+func _has_affordable_action(s: Dictionary) -> bool:
+	## Action d'achat ou d'objectif accessible immédiatement (hors simple raffinage).
+	if logic.can_buy_any_upgrade(s) or logic.can_buy_any_machine(s) or logic.can_buy_any_tech(s) or logic.can_buy_eternal(s):
+		return true
+	if logic.can_unlock_any_biome(s):
+		return true
+	var b := int(s.current_biome)
+	for d in range(1, GameData.depth_count(b)):
+		if not logic.depth_unlocked(s, b, d):
+			if logic.depth_unlock_cost(s, b, d) >= 0 and int(s.shards) >= logic.depth_unlock_cost(s, b, d):
+				return true
+			break
+	for idx in range(1, GameData.BIOMES.size()):
+		if bool(s.biomes_unlocked[idx]):
+			continue
+		var req := String(GameData.biome(idx).get("requires_seal", ""))
+		if req == "" or logic.seal_level(s, req) > 0:
+			if int(s.shards) >= int(GameData.biome(idx).unlock_cost):
+				return true
+		break
+	return false
+
+
+func _progress_sig(s: Dictionary) -> String:
+	var parts: Array = [
+		int(s.stats.prestiges), int(s.biomes_unlocked.count(true)), logic.depths_owned(s), logic.collection_count(s),
+		logic.techs_total(s), logic.machines_total(s), logic.eternal_level(s), logic.challenge_tier(s),
+		logic.stardust_well_level(s), logic.seals_owned_total(s), logic.relics_owned(s),
+		logic.expedition_wins(s), int(s.module_kits), int(s.stats.ores_refined),
+		logic.upgrade_level(s, "pickaxe") + logic.upgrade_level(s, "sentinel") + logic.upgrade_level(s, "resonance") + logic.upgrade_level(s, "fortune"),
+	]
+	for sid in ["origine", "destruction", "industrie", "exploration"]:
+		parts.append(logic.eternal_spec_level(s, sid))
+	for mid in ["drill", "extractor", "conveyor", "refinery", "drone", "reactor"]:
+		parts.append(logic.machine_level(s, mid))
+	var out_parts: Array = []
+	for p in parts:
+		out_parts.append(str(p))
+	return "|".join(out_parts)
 
 
 func _next_unlock(s: Dictionary) -> Dictionary:
@@ -323,6 +517,9 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 		"max_biome": 0, "max_depth": 0, "unlock_biome_times": {}, "unlock_depth_times": {},
 		"session_seconds": 0.0, "offline_seconds": 0.0, "offline_shards": 0,
 		"offline_research": 0, "offline_cores": 0, "max_power_eff": 1.0,
+		"doctrine": String(PROFILE_DOCTRINES.get(profile, "")), "expeditions_done": 0, "next_expedition_t": 0.0,
+		"modules_installed": 0, "specs_bought": 0, "ores_refined": 0,
+		"stall_max_s": 0.0, "stall_total_s": 0.0, "no_purchase_s": 0.0,
 	}
 	var t := 1000.0
 	clock_now = 0.0
@@ -350,6 +547,9 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 		var sess_dur: float = minf(session_len, end_t - t)
 		var dt := 1.0 / maxf(0.5, taps) if taps > 0.0 else 1.0
 		var sess_steps := int(round(sess_dur / dt))
+		var check_clock := clock_now
+		var progress_sig := _progress_sig(s)
+		var stall_acc := 0.0
 		for step in sess_steps:
 			t += dt
 			session_seconds += dt
@@ -367,8 +567,21 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 			spend_acc += dt
 			if spend_acc >= 0.75:
 				spend_acc = 0.0
+				var delta_check: float = clampf(clock_now - check_clock, 0.0, 3.0)
+				check_clock = clock_now
 				_spend(s, profile, rec)
 				rec.max_power_eff = minf(float(rec.max_power_eff), logic.power_efficiency(s))
+				var new_sig := _progress_sig(s)
+				if new_sig != progress_sig:
+					progress_sig = new_sig
+					stall_acc = 0.0
+				else:
+					rec.stall_total_s = float(rec.stall_total_s) + delta_check
+					stall_acc += delta_check
+					if stall_acc > float(rec.stall_max_s):
+						rec.stall_max_s = stall_acc
+				if not _has_affordable_action(s):
+					rec.no_purchase_s = float(rec.no_purchase_s) + delta_check
 			if int(stop_at_prestiges) > 0 and int(rec.prestiges) >= int(stop_at_prestiges):
 				break
 		# Fin de session.
@@ -428,6 +641,24 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 	rec["extractor_pps_end"] = snappedf(logic.extractor_pps(s), 0.01)
 	rec["sentinel_dps_end"] = snappedf(logic.sentinel_dps(s), 0.01)
 	rec["drill_dps_end"] = snappedf(logic.drill_dps(s), 0.01)
+	rec["doctrine"] = String(s.get("doctrine", ""))
+	rec["expeditions_done"] = int(rec.get("expeditions_done", 0))
+	rec["expeditions_wins"] = logic.expedition_wins(s)
+	rec["expeditions_unlocked"] = logic.expeditions_unlocked(s)
+	rec["modules_installed"] = int(rec.get("modules_installed", 0))
+	rec["specs_bought"] = int(rec.get("specs_bought", 0))
+	rec["eternal_specs"] = s.eternal_specs.duplicate()
+	rec["machine_modes"] = s.machine_modes.duplicate()
+	rec["machine_modules"] = s.machine_modules.duplicate()
+	rec["ores_refined"] = int(s.stats.ores_refined)
+	rec["ore_stock_end"] = logic.ore_stock_total(s)
+	rec["first_biome_s"] = snappedf(float((rec.unlock_biome_times as Dictionary).get("1", -1.0)), 0.1)
+	rec["first_depth_s"] = snappedf(float((rec.unlock_depth_times as Dictionary).get("0:1", -1.0)), 0.1)
+	rec["stall_max_s"] = snappedf(float(rec.get("stall_max_s", 0.0)), 0.1)
+	rec["stall_total_s"] = snappedf(float(rec.get("stall_total_s", 0.0)), 0.1)
+	rec["no_purchase_s"] = snappedf(float(rec.get("no_purchase_s", 0.0)), 0.1)
+	rec["weak_points_hit"] = int(s.stats.weak_points_hit)
+	rec.erase("next_expedition_t")
 	return rec
 
 

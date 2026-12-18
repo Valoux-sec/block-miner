@@ -123,6 +123,35 @@ func _make_state() -> Dictionary:
 		elif b == 4 and d == 0 and oid == "nova_0_0":
 			st.collection[oid] = 1
 	st.collection_completed = {"0:0": true, "0:1": true, "0:2": true, "b:0": true, "1:0": true}
+	st.ore_stock = {}
+	for odef2 in GameData.ORES:
+		var oid2 := String(odef2.id)
+		var cat2 := GameData.ore_category(odef2)
+		var qty2 := 24
+		if cat2 == "rare":
+			qty2 = 10
+		elif cat2 == "energetique":
+			qty2 = 8
+		elif cat2 == "industriel":
+			qty2 = 6
+		elif cat2 == "primordial":
+			qty2 = 4
+		elif cat2 == "exceptionnel":
+			qty2 = 2
+		st.ore_stock[oid2] = qty2
+	st.ore_mined = st.ore_stock.duplicate()
+	st.module_kits = 1
+	st.machine_modes = {"drill": "perforation", "extractor": "rendement", "conveyor": "rapide", "refinery": "noyaux", "drone": "recherche", "reactor": "capacite"}
+	st.machine_modules = {"drill": true}
+	st.doctrine = "destructeur"
+	st.next_doctrine = "destructeur"
+	st.eternal_specs = {"origine": 1, "destruction": 1, "industrie": 0, "exploration": 0}
+	st.expeditions = {"wins": 2, "active": {}}
+	st.stats.expeditions_started = 2
+	st.stats.expeditions_completed = 2
+	st.stats.ores_refined = 3
+	st.stats.specs_bought = 2
+	st.stats.doctrines_chosen = 1
 	st.stats.taps = 1234
 	st.stats.blocks_broken = 87
 	st.stats.bosses_defeated = 5
@@ -191,6 +220,25 @@ func _run() -> void:
 	await get_tree().create_timer(0.35).timeout
 	_clear_toasts()
 	await _snap("01_mine_hud.png")
+	# Point faible d'un gardien : fenêtre dorée forcée pour la capture.
+	var weak_state := _make_state()
+	weak_state.block = Game.logic._make_block(0, "boss", 1, 0)
+	weak_state.block.hp = float(weak_state.block.max_hp)
+	Game.replace_state_for_debug(weak_state)
+	main.show_tab("mine")
+	await get_tree().create_timer(0.35).timeout
+	main.set_process(false)
+	main.mine_view.current_time = 10.5
+	main.mine_view._process(0.016)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_clear_toasts()
+	await _snap("01b_mine_point_faible.png")
+	main.set_process(true)
+	Game.replace_state_for_debug(_make_state())
+	main.show_tab("mine")
+	await get_tree().create_timer(0.3).timeout
+	_clear_toasts()
 
 	# 2. Forge.
 	main.show_tab("forge")
@@ -220,12 +268,23 @@ func _run() -> void:
 	_clear_toasts()
 	await _snap("06_empire_techs_energie.png")
 
+	main._on_switch_empire_subtab("atelier")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("06b_empire_atelier.png")
+	await _scroll_to_text(main.panels_root, "RECETTES DE RAFFINAGE")
+	_clear_toasts()
+	await _snap("06c_empire_atelier_recettes.png")
+
 	Game.state.research = 2200
 	Game.state.cores = 260
 	main._on_switch_empire_subtab("eternity")
 	await get_tree().create_timer(0.2).timeout
 	_clear_toasts()
 	await _snap("05b_empire_eternite.png")
+	await _scroll_to_text(main.panels_root, "SPÉCIALISATIONS ÉTERNELLES")
+	_clear_toasts()
+	await _snap("05c_empire_specialisations.png")
 	Game.state.research = 1280
 	Game.state.cores = 24
 
@@ -274,6 +333,11 @@ func _run() -> void:
 	_clear_toasts()
 	await _snap("15b_stars_puits.png")
 	Game.replace_state_for_debug(_make_state())
+	main.show_tab("stars")
+	await get_tree().create_timer(0.2).timeout
+	await _scroll_to_text(main.panels_root, "DOCTRINES DE L'EMPIRE")
+	_clear_toasts()
+	await _snap("13b_stars_doctrines.png")
 	# Renaissance assistée : confirmation au seuil atteint.
 	var assist_state := _make_state()
 	assist_state.run_shards_earned = Game.logic.assisted_prestige_target(assist_state)
@@ -292,6 +356,37 @@ func _run() -> void:
 	await get_tree().create_timer(0.2).timeout
 	_clear_toasts()
 	await _snap("16_quests.png")
+	await _scroll_to_text(main.panels_root, "EXPÉDITIONS DE LA FAILLE")
+	_clear_toasts()
+	var exp_state := _make_state()
+	exp_state.biomes_unlocked[5] = true
+	exp_state.depths_unlocked[5] = [true, false, false]
+	exp_state.expeditions = {"wins": 2, "active": {}}
+	Game.replace_state_for_debug(exp_state)
+	main.show_tab("quests")
+	await get_tree().create_timer(0.25).timeout
+	await _scroll_to_text(main.panels_root, "EXPÉDITIONS DE LA FAILLE")
+	_clear_toasts()
+	await _snap("16c_quests_expeditions.png")
+	main._on_expedition_open()
+	await get_tree().create_timer(0.25).timeout
+	_clear_toasts()
+	await _snap("16d_expedition_modale.png")
+	main._on_expedition_start(0)
+	await get_tree().create_timer(0.2).timeout
+	main._on_expedition_strike()
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("16e_expedition_salle.png")
+	main._on_expedition_abandon()
+	await get_tree().process_frame
+	main.close_modal()
+	await get_tree().process_frame
+	var q_state := _make_state()
+	q_state.run_shards_earned = 13000000
+	Game.replace_state_for_debug(q_state)
+	main.show_tab("quests")
+	await get_tree().create_timer(0.2).timeout
 	await _scroll_to_text(main.panels_root, "DÉFIS DE RENDEMENT")
 	_clear_toasts()
 	await _snap("16b_quests_rendement.png")

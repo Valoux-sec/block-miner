@@ -476,6 +476,99 @@ func claim_achievement(id: String) -> bool:
 	return false
 
 
+func choose_doctrine(id: String) -> bool:
+	if logic.choose_doctrine(state, id):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func cycle_machine_mode(machine_id: String) -> bool:
+	if logic.cycle_machine_mode(state, machine_id):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func set_machine_mode(machine_id: String, mode_id: String) -> bool:
+	if logic.set_machine_mode(state, machine_id, mode_id):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func install_module(machine_id: String) -> bool:
+	if logic.install_module(state, machine_id):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func refine_recipe(id: String) -> Dictionary:
+	var res: Dictionary = logic.refine(state, id)
+	if bool(res.get("ok", false)):
+		_mark_changed()
+		persist()
+	return res
+
+
+func buy_eternal_spec(id: String) -> bool:
+	if logic.buy_eternal_spec(state, id):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func respec_eternal_specs() -> bool:
+	if logic.respec_eternal_specs(state):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func expedition_start(difficulty_idx: int) -> bool:
+	var seed_value: int = int(rng.randi() & 0x7fffffff)
+	if logic.expedition_start(state, difficulty_idx, seed_value):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func expedition_strike_now() -> Dictionary:
+	var res: Dictionary = logic.expedition_strike(state, rng, now())
+	if bool(res.get("ok", false)):
+		_dirty = true
+		state_changed.emit()
+		if bool(res.get("broke", false)) or String(res.get("phase", "")) == "buff" or bool(res.get("completed", false)):
+			_schedule_urgent_save()
+		if bool(res.get("broke", false)):
+			persist()
+	return res
+
+
+func expedition_choose_buff(option_index: int) -> bool:
+	if logic.expedition_choose_buff(state, option_index):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func expedition_abandon() -> bool:
+	if logic.expedition_abandon(state):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
 func set_setting(key: String, value: bool) -> void:
 	if not state.settings.has(key):
 		return
