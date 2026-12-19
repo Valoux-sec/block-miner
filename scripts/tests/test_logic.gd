@@ -1792,54 +1792,105 @@ func _test_v3_offline_coherence() -> void:
 		{"drill": 12, "sentinel": 10, "extractor": 4, "conveyor": 3, "drone": 3, "refinery": 2, "reactor": 120, "biome": 1, "depth": 1},
 	]
 	var cfg_idx := 0
+	var jade_ref := {}
 	for cfg in configs:
 		cfg_idx += 1
-		var s := _fresh(0.0)
-		s.biomes_unlocked[1] = true
-		s.depths_unlocked[1][1] = true
+		var base := _fresh(0.0)
+		base.biomes_unlocked[1] = true
+		base.depths_unlocked[1][1] = true
 		if int(cfg.biome) == 1:
-			logic.travel_biome(s, 1)
+			logic.travel_biome(base, 1)
 			if int(cfg.depth) == 1:
-				logic.travel_depth(s, 1, 1)
+				logic.travel_depth(base, 1, 1)
 		for id in ["drill", "extractor", "conveyor", "drone", "refinery", "reactor"]:
-			s.machines[id] = int(cfg.get(id, 0))
-		s.upgrades["sentinel"] = int(cfg.get("sentinel", 0))
+			base.machines[id] = int(cfg.get(id, 0))
+		base.upgrades["sentinel"] = int(cfg.get("sentinel", 0))
 		for o in GameData.ORES:
-			s.collection[String(o.id)] = 1
-		s.collection_completed = {}
-		s.shards = 0
-		s.research = 0
-		s.cores = 0
-		s.run_shards_earned = 0
-		s.stardust = 0
-		s.crystals = 0
-		s.active_event = {}
-		s.event_cooldown_until = 1.0e12
-		s.fever_meter = 0.0
-		s.fever_end = 0.0
-		var rate_shards: float = logic.offline_sps(s)
-		var rate_research: float = logic.offline_research_s(s)
-		var rate_cores: float = logic.offline_cores_s(s)
-		var rng_sim := RandomNumberGenerator.new()
-		rng_sim.seed = 987654321 + cfg_idx
+			base.collection[String(o.id)] = 1
+		base.collection_completed = {}
+		base.shards = 0
+		base.research = 0
+		base.cores = 0
+		base.run_shards_earned = 0
+		base.stardust = 0
+		base.crystals = 0
+		base.active_event = {}
+		base.event_cooldown_until = 1.0e12
+		base.fever_meter = 0.0
+		base.fever_end = 0.0
+		# Relique du biome déjà possédée : les multiplicateurs restent constants pendant la mesure.
+		var biome_id := int(cfg.biome)
+		base.relics[String(GameData.biome(biome_id).relic_id)] = 1
+		base.per_biome[biome_id].bosses = 1
+		if cfg_idx == 2:
+			jade_ref = base.duplicate(true)
+		var rate_shards: float = logic.offline_sps(base)
+		var rate_research: float = logic.offline_research_s(base)
+		var rate_cores: float = logic.offline_cores_s(base)
+		var om: float = logic.offline_multiplier(base)
+		# Production passive continue des machines (Extracteur, Drones, Raffinerie) :
+		# tick_auto ne la crédite pas en session active, on l'ajoute à la référence active
+		# avec le même périmètre que le calcul hors-ligne.
 		var seconds := 600.0
 		var step := 0.25
 		var steps := int(seconds / step)
-		for i in steps:
-			logic.tick_auto(s, 100.0 + float(i + 1) * step, rng_sim, step)
-		var active_shards := float(s.stats.total_shards_earned)
-		var active_research := float(s.stats.research_earned)
-		var active_cores := float(s.stats.cores_earned)
+		var pass_shards: float = logic.extractor_pps(base) * om * seconds
+		var pass_research: float = (logic.drone_rps(base) * om + float(logic.machine_level(base, "drone")) * float(GameData.DRONE_OFFLINE_FLAT)) * seconds
+		var pass_cores: float = logic.refinery_cps(base) * om * seconds
+		var seed_count := 10
+		var active_shards := 0.0
+		var active_research := 0.0
+		var active_cores := 0.0
+		var active_blocks := 0.0
+		var strike_shards := 0.0
+		for k in seed_count:
+			var s: Dictionary = base.duplicate(true)
+			var rng_sim := RandomNumberGenerator.new()
+			rng_sim.seed = 987654321 + cfg_idx * 100 + k
+			for i in steps:
+				logic.tick_auto(s, 100.0 + float(i + 1) * step, rng_sim, step)
+			active_shards += float(s.stats.total_shards_earned) + pass_shards
+			active_research += float(s.stats.research_earned) + pass_research
+			active_cores += float(s.stats.cores_earned) + pass_cores
+			active_blocks += float(s.stats.blocks_broken)
+			strike_shards += float(s.stats.total_shards_earned)
+		var n := float(seed_count)
+		active_shards /= n
+		active_research /= n
+		active_cores /= n
+		active_blocks /= n
+		strike_shards /= n
 		var exp_shards := rate_shards * seconds
 		var exp_research := rate_research * seconds
 		var exp_cores := rate_cores * seconds
+		var exp_blocks: float = logic._auto_break_rates(base).breaks_s * seconds
 		var rs := active_shards / maxf(1.0, exp_shards)
 		var rr := active_research / maxf(1.0, exp_research)
 		var rcr := active_cores / maxf(1.0, exp_cores)
-		print("  (info) cohérence %d : blocs %d / %.1f attendus, éclats ×%.2f, savoir ×%.2f, noyaux ×%.2f" % [cfg_idx, int(s.stats.blocks_broken), logic._auto_break_rates(s).breaks_s * seconds, rs, rr, rcr])
-		_check(active_shards > 0.0 and exp_shards > 0.0 and rs >= 0.55 and rs <= 1.80, "config %d : éclats actifs proches de l'estimation hors-ligne" % cfg_idx)
-		_check(active_research > 0.0 and exp_research > 0.0 and rr >= 0.60 and rr <= 1.70, "config %d : Savoir actif proche du hors-ligne" % cfg_idx)
-		_check(active_cores > 0.0 and exp_cores > 0.0 and rcr >= 0.50 and rcr <= 1.90, "config %d : Noyaux actifs proches du hors-ligne" % cfg_idx)
+		var rbl := active_blocks / maxf(1.0, exp_blocks)
+		var rsf := strike_shards / maxf(1.0, exp_shards - pass_shards)
+		print("  (info) cohérence %d : blocs %.1f / %.1f attendus, éclats ×%.2f (frappes ×%.2f), savoir ×%.2f, noyaux ×%.2f (%d × %.0f s)" % [cfg_idx, active_blocks, exp_blocks, rs, rsf, rr, rcr, seed_count, seconds])
+		_check(active_shards > 0.0 and exp_shards > 0.0 and rs >= 0.90 and rs <= 1.08, "config %d : éclats actifs proches de l'estimation hors-ligne" % cfg_idx)
+		_check(strike_shards > 0.0 and exp_shards - pass_shards > 0.0 and rsf >= 0.86 and rsf <= 1.06, "config %d : éclats de frappes proches du modèle automatique" % cfg_idx)
+		_check(active_research > 0.0 and exp_research > 0.0 and rr >= 0.94 and rr <= 1.06, "config %d : Savoir actif proche du hors-ligne" % cfg_idx)
+		_check(active_cores > 0.0 and exp_cores > 0.0 and rcr >= 0.85 and rcr <= 1.15, "config %d : Noyaux actifs proches du hors-ligne" % cfg_idx)
+		_check(active_blocks > 0.0 and exp_blocks > 0.0 and rbl >= 0.94 and rbl <= 1.06, "config %d : rythme de fracture proche du hors-ligne" % cfg_idx)
+	# Jade : la régénération de phase 2 dépend du DPS automatique et les frappes
+	# touchent un mélange de filons plus riche que les fractures (gardiens, veines).
+	var jade_regen: float = logic._boss_regen_hp_multiplier(jade_ref)
+	var weak_jade: Dictionary = jade_ref.duplicate(true)
+	weak_jade.machines["drill"] = 1
+	weak_jade.upgrades["sentinel"] = 0
+	var weak_regen: float = logic._boss_regen_hp_multiplier(weak_jade)
+	_check(jade_regen > 1.0 and jade_regen < 1.15 and weak_regen > jade_regen + 0.1, "Jade : régénération de phase 2 modélisée selon le DPS automatique")
+	var jade_rates: Dictionary = logic._auto_break_rates(jade_ref)
+	_check(float(jade_rates.sentinel_hit_reward) > float(jade_rates.reward_mult) and float(jade_rates.drill_hit_reward) > float(jade_rates.reward_mult), "Jade : mélange de récompenses des frappes distinct de celui des fractures")
+	var faille_ref: Dictionary = jade_ref.duplicate(true)
+	faille_ref.current_biome = 5
+	faille_ref.current_depth = 0
+	var faille_phase: float = logic._boss_auto_phase_multiplier(faille_ref)
+	var faille_hp: float = logic._boss_auto_hp_multiplier(faille_ref)
+	_check(faille_phase > 1.05 and faille_hp > faille_phase + 0.005, "Faille : régénération de phase finale ajoutée au facteur de gardien")
 
 
 func _test_v3_migration() -> void:

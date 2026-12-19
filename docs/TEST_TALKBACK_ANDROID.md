@@ -157,7 +157,7 @@ Joindre : `talkback_logcat.txt` et les captures `talkshot-*.png` des écrans en 
 ## 9. Ce qui a déjà été vérifié sur le poste (sans téléphone)
 
 - Tests exécutés avec **Godot 4.8** (`4.8.stable.official.6b1d9928d`) :
-  - `scripts/tests/test_logic.gd` : **612 réussis, 0 échoué** (règles, profondeurs, empire, techs, sceaux, Éternité et défis de rendement, puits de poussière stellaire, Renaissance assistée, codex, événements, chroniques, migration v1/v2 → v3, identités des sanctuaires, atelier, modes/modules, doctrines, spécialisations éternelles, expéditions, maîtrise par biome, défis éternels à modificateurs, sauvegarde, sauvegarde hostile) ;
+  - `scripts/tests/test_logic.gd` : **619 réussis, 0 échoué** (règles, profondeurs, empire, techs, sceaux, Éternité et défis de rendement, puits de poussière stellaire, Renaissance assistée, codex, événements, chroniques, migration v1/v2 → v3, identités des sanctuaires, atelier, modes/modules, doctrines, spécialisations éternelles, expéditions, maîtrise par biome, défis éternels à modificateurs, sauvegarde, sauvegarde hostile) ;
   - `scripts/tests/test_ui.tscn` : **305 réussis, 0 échoué**, dont les vérifications TalkBack ajoutées, la Renaissance assistée et les écrans V3 (atelier, doctrines, spécialisations, modes et modules, expéditions, maîtrise par biome, défis éternels, recommandation contextuelle du HUD, point faible)
     (ordre de l'arbre HUD → panneaux → onglets → modales → toasts, `z_index` d'origine, `a11y_hidden` de l'arrière-plan
     pendant/après une modale, noms des interrupteurs, noms accessibles des boutons visibles de chaque onglet), les

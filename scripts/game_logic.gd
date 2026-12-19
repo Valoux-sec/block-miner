@@ -1582,115 +1582,208 @@ func offline_cap_seconds(state: Dictionary) -> int:
 	return GameData.OFFLINE_CAP_SECONDS + int(tech_level(state, "autonomie")) * 3600
 
 
-func _expected_block_factors(state: Dictionary, _depth: int) -> Dictionary:
-	## Espérance statistique des filons traversés en automatique (hors événements).
-	var vc := vein_chance(state)
-	var rc := rare_chance(state)
-	var gc := golden_chance(state)
-	var p_norm := clampf(1.0 - vc - rc - gc, 0.0, 1.0)
-	var kinds: Dictionary = GameData.BLOCK_KINDS
-	var special_mult := 1.0 + 0.12 * float(tech_level(state, "veines"))
-	var reward := p_norm * 1.0 + (vc * float(kinds.vein.reward) + rc * float(kinds.ore.reward) + gc * float(kinds.golden.reward)) * special_mult
-	var hp := p_norm * 1.0 + vc * float(kinds.vein.hp) + rc * float(kinds.ore.hp) + gc * float(kinds.golden.hp)
+func _auto_mix_weights(state: Dictionary, depth: int) -> Dictionary:
+	## Probabilités réelles des filons tirés par _spawn_next (10 filons puis un gardien).
+	var vc := clampf(vein_chance(state, depth), 0.0, 1.0)
+	var rc := clampf(rare_chance(state, depth), 0.0, 1.0 - vc)
+	var gc := clampf(golden_chance(state), 0.0, 1.0 - vc - rc)
+	var p_norm := maxf(0.0, 1.0 - vc - rc - gc)
 	var boss_p := 1.0 / float(int(GameData.BOSS_EVERY) + 1)
-	var exp_reward := (1.0 - boss_p) * reward + boss_p * float(kinds.boss.reward)
-	var exp_hp := (1.0 - boss_p) * hp + boss_p * float(kinds.boss.hp)
-	return {"reward_mult": exp_reward, "hp_mult": exp_hp, "boss_p": boss_p}
+	var non_boss := 1.0 - boss_p
+	return {
+		"normal": non_boss * p_norm, "golden": non_boss * gc, "ore": non_boss * rc,
+		"vein": non_boss * vc, "boss": boss_p,
+	}
 
 
-func _boss_auto_hp_multiplier(state: Dictionary) -> float:
-	## Équivalent de PV d'un gardien en automatique : phases où les machines sont bridées et régénération.
+func _auto_block_armor(state: Dictionary, kind: String, depth: int) -> float:
+	## Armure réelle d'un filon en automatique (les gardiens ignorent l'armure de zone).
+	var dep := GameData.depth_def(int(state.current_biome), depth)
+	var armor := float(dep.armor)
+	match kind:
+		"boss":
+			armor = 0.0
+		"golden", "vein":
+			armor = float(dep.armor) + 0.05
+		"ore":
+			armor = clampf(float(dep.armor) + 0.08, 0.0, 0.65)
+	if eternal_challenge_active_id(state) == "profondeur" and depth >= 1 and kind != "boss":
+		armor = clampf(armor + 0.10, 0.0, 0.75)
+	return clampf(armor, 0.0, 0.75)
+
+
+func _auto_block_mix(state: Dictionary, depth: int) -> Dictionary:
+	## Mélange de récompenses des filons : poids par type et facteur de butin correspondant.
+	var weights := _auto_mix_weights(state, depth)
+	var special_mult := 1.0 + 0.12 * float(tech_level(state, "veines"))
+	var deep_reward := (eternal_challenge_active_id(state) == "profondeur" and depth >= 1)
+	var rewards := {}
+	var exp_reward := 0.0
+	for kind in ["normal", "golden", "ore", "vein", "boss"]:
+		var r := float(GameData.BLOCK_KINDS[kind].reward)
+		if kind in ["golden", "ore", "vein"]:
+			r *= special_mult
+		if deep_reward:
+			r *= 1.20
+		rewards[kind] = r
+		exp_reward += float(weights[kind]) * r
+	return {"weights": weights, "rewards": rewards, "reward_mult": exp_reward}
+
+
+func _boss_auto_phase_multiplier(state: Dictionary) -> float:
+	## Équivalent de PV d'un gardien lié aux phases où les frappes automatiques sont bridées.
 	var idx := int(state.current_biome)
 	var phases := clampi(int(GameData.biome(idx).get("boss_phases", 2)), 1, 5)
 	var mech := String(GameData.biome(idx).boss_mechanic)
-	if phases <= 1:
+	if phases <= 1 or mech == "regeneration":
 		return 1.0
+	if mech == "nova":
+		return 1.0 / 1.175
 	var acc := 0.0
 	for i in phases:
-		var dm := 1.0
-		if mech != "nova":
-			dm = boss_damage_mult(state, {"kind": "boss", "biome": idx, "phase": i, "mechanic": mech}, "auto", false, 5.0)
+		var dm := boss_damage_mult(state, {"kind": "boss", "biome": idx, "phase": i, "mechanic": mech}, "auto", false, 5.0)
 		if dm <= 0.01:
 			dm = 1.0
 		acc += (1.0 / float(phases)) / dm
-	if mech == "regeneration":
-		acc *= 1.15
-	elif mech == "nova":
-		acc /= 1.175
 	return maxf(0.5, acc)
 
 
-func _expected_strikes_to_break(state: Dictionary, hit_damage: float, boss_hp_mult: float, factors: Dictionary) -> float:
-	## Nombre moyen de frappes pour briser un filon, en tenant compte du surplus (overkill).
-	if hit_damage <= 0.001:
-		return 999.0
-	var vc := vein_chance(state)
-	var rc := rare_chance(state)
-	var gc := golden_chance(state)
-	var p_norm := clampf(1.0 - vc - rc - gc, 0.0, 1.0)
-	var boss_p := float(factors.boss_p)
-	var non_boss := 1.0 - boss_p
-	var kinds: Dictionary = GameData.BLOCK_KINDS
-	var total := 0.0
-	for entry in [["normal", non_boss * p_norm, 1.0], ["golden", non_boss * gc, 1.0], ["ore", non_boss * rc, 1.0], ["vein", non_boss * vc, 1.0], ["boss", boss_p, boss_hp_mult]]:
-		var kind := String(entry[0])
-		var weight := float(entry[1])
-		if weight <= 0.0:
+func _boss_regen_extra_multiplier(state: Dictionary) -> float:
+	## Régénération en phase finale (Sève régénérante de Jade, Écho primitif de la Faille) :
+	## 2 % des PV max/s soignés en phase finale. Si f est la part de PV de cette phase et m
+	## le multiplicateur de dégâts automatiques de la phase, le temps final passe de
+	## f·PV/(m·DPS) à f·PV/(m·DPS − régénération). Le facteur de PV équivalent ajouté est
+	## donc (f/m)·régénération/(m·DPS − régénération), avec le DPS automatique combiné.
+	var idx := int(state.current_biome)
+	var mech := String(GameData.biome(idx).boss_mechanic)
+	if not (mech in ["regeneration", "primordiale"]):
+		return 0.0
+	var phases := clampi(int(GameData.biome(idx).get("boss_phases", 2)), 1, 5)
+	if phases <= 1:
+		return 0.0
+	var boss_hp := GameData.BASE_BLOCK_HP * float(GameData.BLOCK_KINDS.boss.hp)
+	if eternal_challenge_active_id(state) == "chasse":
+		boss_hp *= 1.30
+	var dps := 0.0
+	if sentinel_active(state):
+		dps += _sentinel_base_damage(state) / sentinel_interval(state)
+	if drill_active(state):
+		var bm := float(active_machine_mode_def(state, "drill").get("boss_mult", 1.0))
+		dps += (_drill_base_damage(state) * bm) / drill_interval(state)
+	if dps <= 0.001:
+		return 0.0
+	var last_phase := phases - 1
+	var dm := boss_damage_mult(state, {"kind": "boss", "biome": idx, "phase": last_phase, "mechanic": mech}, "auto", false, 5.0)
+	dm = maxf(0.05, dm)
+	var regen := boss_hp * 0.02
+	var denom := dm * dps - regen
+	if denom <= 0.0001:
+		# Le gardien se soigne plus vite que les machines ne le blessent : il ne tombe pas.
+		return 1000.0
+	return (1.0 / float(phases)) / dm * regen / denom
+
+
+func _boss_regen_hp_multiplier(state: Dictionary) -> float:
+	return 1.0 + _boss_regen_extra_multiplier(state)
+
+
+func _boss_auto_hp_multiplier(state: Dictionary) -> float:
+	return maxf(0.5, _boss_auto_phase_multiplier(state) + _boss_regen_extra_multiplier(state))
+
+
+func _source_auto_info(state: Dictionary, depth: int, base_damage: float, armor_ignore: float, boss_mult: float, boss_hp_mult: float, weights: Dictionary, rewards: Dictionary) -> Dictionary:
+	## Frappes moyennes par fracture et mélange de récompenses réellement touché par une source.
+	if base_damage <= 0.001:
+		return {"hits": 999.0, "hit_reward": 0.0, "kind_hits": {}}
+	var chasse_boss := eternal_challenge_active_id(state) == "chasse"
+	var total_hits := 0.0
+	var weighted_reward := 0.0
+	var kind_hits := {}
+	for kind in ["normal", "golden", "ore", "vein", "boss"]:
+		var w := float(weights.get(kind, 0.0))
+		if w <= 0.0:
 			continue
-		var hp := GameData.BASE_BLOCK_HP * float(kinds[kind].hp) * float(entry[2])
-		var hits := maxf(1.0, ceilf(hp / hit_damage))
-		total += weight * hits
-	return maxf(1.0, total)
+		var armor := _auto_block_armor(state, kind, depth)
+		var dmg := base_damage * (1.0 - armor * (1.0 - armor_ignore))
+		var hp := GameData.BASE_BLOCK_HP * float(GameData.BLOCK_KINDS[kind].hp)
+		if kind == "boss":
+			hp *= boss_hp_mult * (1.30 if chasse_boss else 1.0)
+			dmg *= boss_mult
+		var hits := maxf(1.0, ceilf(hp / maxf(0.0001, dmg)))
+		kind_hits[kind] = hits
+		total_hits += w * hits
+		weighted_reward += w * hits * float(rewards.get(kind, 1.0))
+	total_hits = maxf(1.0, total_hits)
+	return {"hits": total_hits, "hit_reward": weighted_reward / total_hits, "kind_hits": kind_hits}
 
 
 func _auto_break_rates(state: Dictionary) -> Dictionary:
-	var idx := int(state.current_biome)
 	var depth := int(state.get("current_depth", 0))
-	var dep := GameData.depth_def(idx, depth)
-	var factors := _expected_block_factors(state, depth)
-	var armor := clampf(float(dep.armor), 0.0, 0.65)
-	var exp_hp := maxf(1.0, float(factors.hp_mult))
+	var mix := _auto_block_mix(state, depth)
+	var weights: Dictionary = mix.weights
+	var rewards: Dictionary = mix.rewards
 	var boss_hp_mult := _boss_auto_hp_multiplier(state)
-	var sentinel_alone := 0.0
-	var drill_alone := 0.0
 	var sentinel_strikes := 0.0
 	var drill_strikes := 0.0
+	var sentinel_hit_reward := 0.0
+	var drill_hit_reward := 0.0
+	var skh := {}
+	var dkh := {}
 	if sentinel_active(state):
 		sentinel_strikes = 1.0 / sentinel_interval(state)
-		var bdmg := _sentinel_base_damage(state) * (1.0 - armor)
-		sentinel_alone = sentinel_strikes / _expected_strikes_to_break(state, bdmg, boss_hp_mult, factors)
+		var sinfo := _source_auto_info(state, depth, _sentinel_base_damage(state), 0.0, 1.0, boss_hp_mult, weights, rewards)
+		sentinel_hit_reward = float(sinfo.hit_reward)
+		skh = sinfo.kind_hits
 	if drill_active(state):
 		drill_strikes = 1.0 / drill_interval(state)
-		var dbdmg := _drill_base_damage(state)
 		var md := active_machine_mode_def(state, "drill")
-		var armor_keep := 1.0 - armor * (1.0 - float(md.get("armor_ignore", 0.0)))
-		dbdmg *= armor_keep
-		# La Foreuse applique sa pénalité gardien : on alourdit légèrement les PV équivalents du boss.
-		var boss_mult := float(md.get("boss_mult", 1.0))
-		var eff_boss_hp := boss_hp_mult * (1.0 + (1.0 / maxf(0.1, boss_mult) - 1.0) * float(factors.boss_p))
-		drill_alone = drill_strikes / _expected_strikes_to_break(state, dbdmg, eff_boss_hp, factors)
-	# Les deux sources se partagent les filons : la plus efficace donne le rythme, l'autre ajoute ~40 %.
-	var breaks_s := maxf(sentinel_alone, drill_alone) + 0.4 * minf(sentinel_alone, drill_alone)
-	var share_sum := sentinel_alone + drill_alone
-	var sentinel_breaks := breaks_s * (sentinel_alone / share_sum) if share_sum > 0.0001 else 0.0
-	var drill_breaks := breaks_s * (drill_alone / share_sum) if share_sum > 0.0001 else 0.0
-	return {"breaks_s": breaks_s, "sentinel_breaks": sentinel_breaks, "drill_breaks": drill_breaks, "sentinel_strikes": sentinel_strikes, "drill_strikes": drill_strikes, "reward_mult": float(factors.reward_mult), "hp_mult": exp_hp, "boss_p": float(factors.boss_p)}
+		var dinfo := _source_auto_info(state, depth, _drill_base_damage(state), float(md.get("armor_ignore", 0.0)), float(md.get("boss_mult", 1.0)), boss_hp_mult, weights, rewards)
+		drill_hit_reward = float(dinfo.hit_reward)
+		dkh = dinfo.kind_hits
+	var breaks_s := 0.0
+	if sentinel_strikes > 0.0001 or drill_strikes > 0.0001:
+		# Temps moyen par filon : les deux sources se partagent un filon à PV multiples.
+		# Si une source le brise en un coup et que l'autre a besoin de plusieurs coups, seule la
+		# source rapide détermine le temps (les coups partiels de l'autre ne raccourcissent rien).
+		var total_time := 0.0
+		for kind in ["normal", "golden", "ore", "vein", "boss"]:
+			var w := float(weights.get(kind, 0.0))
+			if w <= 0.0:
+				continue
+			var rs := sentinel_strikes / maxf(1.0, float(skh.get(kind, 999.0))) if sentinel_active(state) else 0.0
+			var rd := drill_strikes / maxf(1.0, float(dkh.get(kind, 999.0))) if drill_active(state) else 0.0
+			var hs := float(skh.get(kind, 999.0)) if sentinel_active(state) else 999.0
+			var hd := float(dkh.get(kind, 999.0)) if drill_active(state) else 999.0
+			var kind_rate := rs + rd
+			if minf(hs, hd) <= 1.0 and maxf(hs, hd) > 1.0:
+				kind_rate = maxf(rs, rd)
+			total_time += w / maxf(0.0001, kind_rate)
+		breaks_s = 1.0 / maxf(0.0001, total_time)
+	return {
+		"breaks_s": breaks_s, "sentinel_strikes": sentinel_strikes, "drill_strikes": drill_strikes,
+		"reward_mult": float(mix.reward_mult), "sentinel_hit_reward": sentinel_hit_reward, "drill_hit_reward": drill_hit_reward,
+	}
 
 
 func expected_cores_per_break(state: Dictionary) -> float:
 	var b := int(state.current_biome)
-	var factors := _expected_block_factors(state, int(state.get("current_depth", 0)))
-	var boss_p := float(factors.boss_p)
-	var vc := vein_chance(state)
+	var weights := _auto_mix_weights(state, int(state.get("current_depth", 0)))
 	var base_boss := 1.0 + (1.0 if b >= 4 else 0.0)
-	return boss_p * base_boss + vc * 1.5
+	return float(weights.boss) * base_boss + float(weights.vein) * 1.5
 
 
 func _offline_fever_factor(state: Dictionary, rates: Dictionary) -> float:
 	## Part moyenne du temps passée en Ruée pendant une session automatique.
 	var fg := etern_challenge_fever_gain_mult(state)
-	var meter_s := (float(rates.get("sentinel_strikes", 0.0)) * float(GameData.FEVER_AUTO_HIT_GAIN)
-		+ float(rates.get("drill_strikes", 0.0)) * 2.0 + float(rates.get("breaks_s", 0.0)) * float(GameData.FEVER_BREAK_GAIN)) * fg
+	var sentinel_strikes := float(rates.get("sentinel_strikes", 0.0))
+	var drill_strikes := float(rates.get("drill_strikes", 0.0))
+	var total_strikes := sentinel_strikes + drill_strikes
+	if total_strikes <= 0.0001:
+		return 1.0
+	# Un coup qui fracture un filon rapporte FEVER_BREAK_GAIN au lieu du gain de frappe.
+	var hit_gain := (sentinel_strikes * float(GameData.FEVER_AUTO_HIT_GAIN) + drill_strikes * 2.0) / total_strikes
+	var meter_s := (sentinel_strikes * float(GameData.FEVER_AUTO_HIT_GAIN) + drill_strikes * 2.0
+		+ float(rates.get("breaks_s", 0.0)) * (float(GameData.FEVER_BREAK_GAIN) - hit_gain)) * fg
 	if meter_s <= 0.0001:
 		return 1.0
 	var dur := fever_duration(state)
@@ -1711,15 +1804,14 @@ func offline_sps(state: Dictionary) -> float:
 	var conveyor_mult := conveyor_break_multiplier(state)
 	var fever_factor := _offline_fever_factor(state, rates)
 	# Les frappes automatiques utilisent l'espérance des filons (dorés, rares, veines, gardiens),
-	# le multiplicateur de fracture du convoyeur et une estimation de la Ruée.
+	# le mélange de récompenses réellement touché par chaque source, le multiplicateur de fracture
+	# du convoyeur et une estimation de la Ruée.
+	var auto_rate := float(rates.breaks_s) * exp_reward * conveyor_mult
 	if sentinel_active(state):
-		var strikes := float(rates.sentinel_strikes)
-		var breaks := float(rates.sentinel_breaks)
-		auto_sps += (breaks * exp_reward * conveyor_mult + strikes * exp_reward * float(GameData.SENTINEL_AUTO_HIT_FRACTION)) * n_reward * sm * fever_factor
+		auto_rate += float(rates.sentinel_strikes) * float(rates.sentinel_hit_reward) * float(GameData.SENTINEL_AUTO_HIT_FRACTION)
 	if drill_active(state):
-		var dstrikes := float(rates.drill_strikes)
-		var dbreaks := float(rates.drill_breaks)
-		auto_sps += (dbreaks * exp_reward * conveyor_mult + dstrikes * exp_reward * float(GameData.DRILL_AUTO_HIT_FRACTION)) * n_reward * sm * fever_factor
+		auto_rate += float(rates.drill_strikes) * float(rates.drill_hit_reward) * float(GameData.DRILL_AUTO_HIT_FRACTION)
+	auto_sps = auto_rate * n_reward * sm * fever_factor
 	var passive := extractor_pps(state)
 	return (auto_sps + passive) * offline_multiplier(state)
 
