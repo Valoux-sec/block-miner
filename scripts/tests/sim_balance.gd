@@ -67,6 +67,11 @@ func _initialize() -> void:
 				str(m.first_prestige_s.p50), 100.0 * float(m.first_prestige_s.reached) / float(seeds),
 				str(m.expeditions_done.p50), str(m.stall_max_s.p50), str(m.no_purchase_s.p50)
 			])
+			printerr("   contrats p10/p50/p90=%s/%s/%s  modules=%s/%s/%s  minerais raffinés=%s/%s/%s  hors-ligne éclats p50=%s" % [
+				str(m.contracts_claimed.p10), str(m.contracts_claimed.p50), str(m.contracts_claimed.p90),
+				str(m.modules_installed.p10), str(m.modules_installed.p50), str(m.modules_installed.p90),
+				str(m.ores_refined.p10), str(m.ores_refined.p50), str(m.ores_refined.p90), str(m.offline_shards.p50)
+			])
 		out["multi_seed"] = mc_out
 	# Tableau lisible sur stderr pour ne pas polluer le JSON.
 	var keys: Array = out.runs.keys()
@@ -78,6 +83,8 @@ func _initialize() -> void:
 			int(r.eternal_level), int(r.challenge_tier), int(r.stardust_well_level), str(r.research), str(r.cores), str(r.offline_shards),
 			str(r.doctrine), int(r.expeditions_done), int(r.modules_installed), float(r.stall_max_s)
 		])
+		if r.has("contracts_claimed"):
+			printerr("    contrats=%d  minerais_raffines=%d  stock_minerais=%d  modes=%s" % [int(r.get("contracts_claimed", 0)), int(r.get("ores_refined", 0)), int(r.get("ore_stock_end", 0)), str(r.get("machine_modes", {}))])
 	print(JSON.stringify(out, "  "))
 	quit(0)
 
@@ -112,7 +119,7 @@ func _metric_stats(samples: Array, field: String, time_metric: bool = false) -> 
 
 func _aggregate_samples(samples: Array) -> Dictionary:
 	var metrics := {}
-	for field in ["max_biome", "max_depth", "collection", "techs", "machines", "prestiges", "research", "cores", "expeditions_done", "mastery_tiers", "eternal_challenges_done", "stall_max_s", "stall_total_s", "no_purchase_s", "offline_shards", "ores_refined", "modules_installed"]:
+	for field in ["max_biome", "max_depth", "collection", "techs", "machines", "prestiges", "research", "cores", "expeditions_done", "mastery_tiers", "eternal_challenges_done", "stall_max_s", "stall_total_s", "no_purchase_s", "offline_shards", "ores_refined", "modules_installed", "contracts_claimed"]:
 		metrics[field] = _metric_stats(samples, field)
 	for field in ["first_prestige_s", "first_biome_s", "first_depth_s"]:
 		metrics[field] = _metric_stats(samples, field, true)
@@ -342,7 +349,34 @@ func _spend(s: Dictionary, profile: String, observe: Dictionary) -> void:
 	_apply_profile_setup(s, profile, observe)
 	# 9. V3 : une expédition résolue par demi-heure simulée une fois la Faille ouverte.
 	_run_expedition_if_ready(s, profile, observe)
+	# 10. V4 : contrat principal et réclamations des contrats terminés.
+	_handle_contracts(s, profile, observe)
 	_observe(s, observe)
+
+
+func _handle_contracts(s: Dictionary, profile: String, observe: Dictionary) -> void:
+	if not logic.contracts_unlocked(s):
+		return
+	var order := ["veines", "atelier", "profondeur", "gardien", "tri", "expedition", "faille"]
+	if profile == "idle":
+		order = ["atelier", "tri", "veines", "profondeur", "gardien", "expedition", "faille"]
+	elif profile == "occasional":
+		order = ["profondeur", "veines", "atelier", "gardien", "tri", "expedition", "faille"]
+	var active := String((s.get("contracts", {}) as Dictionary).get("active", ""))
+	var active_valid: bool = active != "" and logic.contract_unlock_reason(s, active) == "" and logic.contract_tier(s, active) < GameData.CONTRACT_MAX_TIERS
+	if not active_valid:
+		for cid in order:
+			if logic.contract_unlock_reason(s, String(cid)) == "" and logic.contract_tier(s, String(cid)) < GameData.CONTRACT_MAX_TIERS:
+				logic.set_active_contract(s, String(cid))
+				break
+	for def in GameData.CONTRACTS:
+		var cid := String(def.id)
+		var info: Dictionary = logic.contract_info(s, cid)
+		if not bool(info.get("claimable", false)):
+			continue
+		var res: Dictionary = logic.claim_contract(s, cid)
+		if bool(res.get("ok", false)):
+			observe["contracts_claimed"] = int(observe.get("contracts_claimed", 0)) + 1
 
 
 func _apply_profile_setup(s: Dictionary, profile: String, observe: Dictionary) -> void:
@@ -425,7 +459,7 @@ func _run_expedition_if_ready(s: Dictionary, _profile: String, observe: Dictiona
 
 func _has_affordable_action(s: Dictionary) -> bool:
 	## Action d'achat ou d'objectif accessible immédiatement (hors simple raffinage).
-	if logic.can_buy_any_upgrade(s) or logic.can_buy_any_machine(s) or logic.can_buy_any_tech(s) or logic.can_buy_eternal(s):
+	if logic.can_buy_any_upgrade(s) or logic.can_buy_any_machine(s) or logic.can_buy_any_tech(s) or logic.can_buy_eternal(s) or logic.can_claim_any_contract(s):
 		return true
 	if logic.can_unlock_any_biome(s):
 		return true
@@ -451,7 +485,7 @@ func _progress_sig(s: Dictionary) -> String:
 		int(s.stats.prestiges), int(s.biomes_unlocked.count(true)), logic.depths_owned(s), logic.collection_count(s),
 		logic.techs_total(s), logic.machines_total(s), logic.eternal_level(s), logic.challenge_tier(s),
 		logic.stardust_well_level(s), logic.seals_owned_total(s), logic.relics_owned(s),
-		logic.expedition_wins(s), int(s.module_kits), int(s.stats.ores_refined),
+		logic.expedition_wins(s), int(s.module_kits), int(s.stats.ores_refined), int(s.stats.contracts_claimed),
 		logic.total_mastery_tiers(s), int(s.stats.eternal_challenges_done), logic.eternal_challenge_rank(s, logic.eternal_challenge_active_id(s)) if logic.eternal_challenge_active_id(s) != "" else 0,
 		logic.upgrade_level(s, "pickaxe") + logic.upgrade_level(s, "sentinel") + logic.upgrade_level(s, "resonance") + logic.upgrade_level(s, "fortune"),
 	]
@@ -535,7 +569,7 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 		"offline_research": 0, "offline_cores": 0, "max_power_eff": 1.0,
 		"doctrine": String(PROFILE_DOCTRINES.get(profile, "")), "expeditions_done": 0, "next_expedition_t": 0.0,
 		"modules_installed": 0, "specs_bought": 0, "ores_refined": 0,
-		"stall_max_s": 0.0, "stall_total_s": 0.0, "no_purchase_s": 0.0,
+		"stall_max_s": 0.0, "stall_total_s": 0.0, "no_purchase_s": 0.0, "contracts_claimed": 0,
 	}
 	var t := 1000.0
 	clock_now = 0.0
@@ -670,6 +704,9 @@ func _simulate(profile: String, duration: float, stop_at_prestiges: int) -> Dict
 	rec["machine_modules"] = s.machine_modules.duplicate()
 	rec["ores_refined"] = int(s.stats.ores_refined)
 	rec["ore_stock_end"] = logic.ore_stock_total(s)
+	rec["contracts_claimed"] = int(s.stats.contracts_claimed)
+	rec["contracts_tiers"] = (s.contracts.tiers as Dictionary).duplicate()
+	rec["contracts_active"] = String(s.contracts.active)
 	rec["first_biome_s"] = snappedf(float((rec.unlock_biome_times as Dictionary).get("1", -1.0)), 0.1)
 	rec["first_depth_s"] = snappedf(float((rec.unlock_depth_times as Dictionary).get("0:1", -1.0)), 0.1)
 	rec["stall_max_s"] = snappedf(float(rec.get("stall_max_s", 0.0)), 0.1)

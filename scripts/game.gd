@@ -286,16 +286,25 @@ func tap_now() -> Dictionary:
 func tick(delta: float) -> Array:
 	if state.is_empty() or delta <= 0.0:
 		return []
+	var before_shards := int(state.shards)
+	var before_research := int(state.get("research", 0))
+	var before_cores := int(state.get("cores", 0))
+	var before_total := int(state.stats.get("total_shards_earned", 0))
 	var events: Array = logic.tick_auto(state, now(), rng, minf(delta, 0.5))
-	if not events.is_empty():
+	# La production continue des machines (Extracteur, Drones, Raffinerie) crédite l'état
+	# sans événement de frappe : elle doit aussi déclencher la sauvegarde automatique.
+	var produced := int(state.shards) != before_shards or int(state.get("research", 0)) != before_research \
+		or int(state.get("cores", 0)) != before_cores or int(state.stats.get("total_shards_earned", 0)) != before_total
+	if not events.is_empty() or produced:
 		_dirty = true
-		var hints: Array = logic.take_hints(state)
-		if not hints.is_empty():
-			events[0]["hints"] = hints
-		for ev in events:
-			if (bool(ev.get("broke", false)) and String(ev.get("relic_drop", "")) != "") or not hints.is_empty():
-				_schedule_urgent_save()
-				break
+		if not events.is_empty():
+			var hints: Array = logic.take_hints(state)
+			if not hints.is_empty():
+				events[0]["hints"] = hints
+			for ev in events:
+				if (bool(ev.get("broke", false)) and String(ev.get("relic_drop", "")) != "") or not hints.is_empty():
+					_schedule_urgent_save()
+					break
 	return events
 
 
@@ -600,6 +609,22 @@ func expedition_abandon() -> bool:
 		persist()
 		return true
 	return false
+
+
+func set_active_contract(id: String) -> bool:
+	if logic.set_active_contract(state, id):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func claim_contract(id: String) -> Dictionary:
+	var res: Dictionary = logic.claim_contract(state, id)
+	if bool(res.get("ok", false)):
+		_mark_changed()
+		persist()
+	return res
 
 
 func set_setting(key: String, value: bool) -> void:

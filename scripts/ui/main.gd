@@ -764,7 +764,7 @@ func _rebuild_panel(keep_scroll: bool = true) -> void:
 		"stars":
 			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed, _on_buy_seal, _on_buy_stardust_well, _on_assisted_toggle, _on_assisted_threshold, _on_assisted_confirm, _on_choose_doctrine)
 		"quests":
-			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone, _on_claim_challenge, _on_expedition_open, _on_start_eternal_challenge, _on_claim_eternal_challenge, _on_abandon_eternal_challenge)
+			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone, _on_claim_challenge, _on_expedition_open, _on_start_eternal_challenge, _on_claim_eternal_challenge, _on_abandon_eternal_challenge, _on_set_active_contract, _on_claim_contract)
 	if panel != null:
 		panels_root.add_child(panel)
 		if panel is ScrollContainer:
@@ -1332,6 +1332,27 @@ func _on_claim_challenge() -> void:
 		Sfx.play("error")
 
 
+func _on_set_active_contract(id: String) -> void:
+	if Game.set_active_contract(id):
+		Sfx.play("ui")
+		Game.vibrate(8)
+		var def: Dictionary = GameData.contract(id)
+		_toast("Contrat principal : %s" % String(def.get("name", "Contrat")), "gold")
+	else:
+		Sfx.play("error")
+
+
+func _on_claim_contract(id: String) -> void:
+	var res: Dictionary = Game.claim_contract(id)
+	if bool(res.get("ok", false)):
+		Sfx.play("claim")
+		Game.vibrate(18)
+		var def: Dictionary = GameData.contract(id)
+		_toast("Contrat réclamé : %s (palier %d) • %s" % [String(def.get("name", "Contrat")), int(res.get("tier", 0)) + 1, PanelBuilders._contract_reward_text(res.get("reward", {}))], "gold", 3.4)
+	else:
+		Sfx.play("error")
+
+
 func _on_claim_mastery(biome_idx: int) -> void:
 	var res: Dictionary = Game.claim_biome_mastery(biome_idx)
 	if bool(res.get("ok", false)):
@@ -1869,6 +1890,14 @@ func _rebuild_modal() -> void:
 			var cap_h := int(round(float(cap_secs) / 3600.0))
 			body.add_child(UiKit.make_label("Pendant %s, ta Sentinelle et tes machines ont produit sans relâche." % GameData.format_duration(secs), 32, UiKit.COL_TEXT, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 			body.add_child(UiKit.make_label("Cadence : %s éclats/s  •  Limite : %d h" % [GameData.format_decimal(float(info.get("rate", 0.0)), 2), cap_h], 28, UiKit.COL_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			var bd = info.get("breakdown", {})
+			if bd is Dictionary and not (bd as Dictionary).is_empty():
+				body.add_child(UiKit.make_label("Détail des éclats : Extracteur +%s  •  Frappes auto +%s" % [GameData.format_number(int(bd.get("shards_extractor", 0))), GameData.format_number(int(bd.get("shards_strikes", 0)))], 27, UiKit.COL_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+				if int(info.get("research", 0)) > 0 or int(bd.get("research_drones", 0)) > 0 or int(bd.get("research_breaks", 0)) > 0:
+					body.add_child(UiKit.make_label("Savoir : Drones +%s  •  Fractures +%s" % [GameData.format_number(int(bd.get("research_drones", 0))), GameData.format_number(int(bd.get("research_breaks", 0)))], 27, UiKit.COL_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+				if int(info.get("cores", 0)) > 0 or int(bd.get("cores_refinery", 0)) > 0 or int(bd.get("cores_breaks", 0)) > 0:
+					body.add_child(UiKit.make_label("Noyaux : Raffinerie +%s  •  Fractures +%s" % [GameData.format_number(int(bd.get("cores_refinery", 0))), GameData.format_number(int(bd.get("cores_breaks", 0)))], 27, UiKit.COL_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+			body.add_child(UiKit.make_label("Les cristaux, reliques, découvertes du Codex, minerais et événements ne sont pas crédités hors-ligne : ils demandent une session active.", 26, UiKit.COL_DIM, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 			var ok_btn := UiKit.make_button("Récupérer", "primary", 0.0, 38, UiKit.TOUCH_MIN)
 			ok_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			ok_btn.pressed.connect(close_modal)

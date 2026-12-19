@@ -84,9 +84,12 @@ func _initialize() -> void:
 	_test_v3_expeditions()
 	_test_v3_eternal_specs()
 	_test_v3_offline_coherence()
+	_test_active_continuous_production()
 	_test_v3_migration()
 	_test_biome_mastery()
 	_test_eternal_challenges()
+	_test_economy_caps()
+	_test_contracts()
 	_test_balance_progression()
 
 	print("\nRÉSULTAT LOGIQUE: %d réussis, %d échoués" % [_passed, _failed])
@@ -1159,7 +1162,7 @@ func _test_migration_v2() -> void:
 		"block": {"biome": 1, "kind": "normal", "name": "Jade vivante", "hp": 40.0, "max_hp": 75.0, "reward": 42.0, "cycle": 8}
 	}
 	var s: Dictionary = logic.sanitize_state(old)
-	_check(int(s.version) == DataScript.SAVE_VERSION, "sauvegarde marquée version 3")
+	_check(int(s.version) == DataScript.SAVE_VERSION, "sauvegarde marquée version 4")
 	_check(int(s.shards) == 123 and int(s.crystals) == 7 and int(s.stardust) == 2, "anciennes monnaies conservées")
 	_check(logic.upgrade_level(s, "pickaxe") == 4 and logic.upgrade_level(s, "sentinel") == 2 and logic.relic_level(s, "plume") == 2, "anciens acquis conservés")
 	_check(s.biomes_unlocked.size() == 6 and bool(s.biomes_unlocked[1]) and not bool(s.biomes_unlocked[5]), "biomes complétés à 6 sans perdre Jade")
@@ -1905,52 +1908,60 @@ func _test_v3_offline_coherence() -> void:
 		var rate_research: float = logic.offline_research_s(base)
 		var rate_cores: float = logic.offline_cores_s(base)
 		var om: float = logic.offline_multiplier(base)
-		# Production passive continue des machines (Extracteur, Drones, Raffinerie) :
-		# tick_auto ne la crédite pas en session active, on l'ajoute à la référence active
-		# avec le même périmètre que le calcul hors-ligne.
+		# La production continue (Extracteur, Drones, Raffinerie) est désormais créditée par
+		# tick_auto en session active, comme hors-ligne. Seuls les bonus propres au hors-ligne
+		# (multiplicateur hors-ligne et forfait DRONE_OFFLINE_FLAT) sont retirés de la référence.
 		var seconds := 600.0
 		var step := 0.25
 		var steps := int(seconds / step)
-		var pass_shards: float = logic.extractor_pps(base) * om * seconds
-		var pass_research: float = (logic.drone_rps(base) * om + float(logic.machine_level(base, "drone")) * float(GameData.DRONE_OFFLINE_FLAT)) * seconds
-		var pass_cores: float = logic.refinery_cps(base) * om * seconds
+		var shard_parts: Dictionary = logic.offline_shards_parts(base)
+		var flat_research_rate: float = float(logic.machine_level(base, "drone")) * float(GameData.DRONE_OFFLINE_FLAT)
 		var seed_count := 10
 		var active_shards := 0.0
 		var active_research := 0.0
 		var active_cores := 0.0
 		var active_blocks := 0.0
 		var strike_shards := 0.0
+		var active_veins := 0.0
+		var active_bosses := 0.0
 		for k in seed_count:
 			var s: Dictionary = base.duplicate(true)
 			var rng_sim := RandomNumberGenerator.new()
 			rng_sim.seed = 987654321 + cfg_idx * 100 + k
 			for i in steps:
 				logic.tick_auto(s, 100.0 + float(i + 1) * step, rng_sim, step)
-			active_shards += float(s.stats.total_shards_earned) + pass_shards
-			active_research += float(s.stats.research_earned) + pass_research
-			active_cores += float(s.stats.cores_earned) + pass_cores
+			active_shards += float(s.stats.total_shards_earned)
+			active_research += float(s.stats.research_earned)
+			active_cores += float(s.stats.cores_earned)
 			active_blocks += float(s.stats.blocks_broken)
-			strike_shards += float(s.stats.total_shards_earned)
+			active_veins += float(s.stats.veins_broken)
+			active_bosses += float(s.stats.bosses_defeated)
+			strike_shards += float(s.stats.total_shards_earned) - logic.extractor_pps(base) * seconds
 		var n := float(seed_count)
 		active_shards /= n
 		active_research /= n
 		active_cores /= n
 		active_blocks /= n
 		strike_shards /= n
+		active_veins /= n
+		active_bosses /= n
+		_check(_near(om, 1.0), "config %d : référence hors-ligne sans bonus hors-ligne" % cfg_idx)
 		var exp_shards := rate_shards * seconds
-		var exp_research := rate_research * seconds
+		var exp_research := (rate_research - flat_research_rate) * seconds
 		var exp_cores := rate_cores * seconds
 		var exp_blocks: float = logic._auto_break_rates(base).breaks_s * seconds
+		var exp_strikes: float = float(shard_parts.strikes) * seconds
 		var rs := active_shards / maxf(1.0, exp_shards)
 		var rr := active_research / maxf(1.0, exp_research)
 		var rcr := active_cores / maxf(1.0, exp_cores)
 		var rbl := active_blocks / maxf(1.0, exp_blocks)
-		var rsf := strike_shards / maxf(1.0, exp_shards - pass_shards)
-		print("  (info) cohérence %d : blocs %.1f / %.1f attendus, éclats ×%.2f (frappes ×%.2f), savoir ×%.2f, noyaux ×%.2f (%d × %.0f s)" % [cfg_idx, active_blocks, exp_blocks, rs, rsf, rr, rcr, seed_count, seconds])
+		var rsf := strike_shards / maxf(1.0, exp_strikes)
+		print("  (info) cohérence %d : blocs %.1f / %.1f attendus, éclats ×%.2f (frappes ×%.2f, extracteur %.0f %% du hors-ligne), savoir ×%.2f, noyaux %.2f / %.2f (×%.2f), veines %.2f, gardiens %.2f (%d × %.0f s)" % [cfg_idx, active_blocks, exp_blocks, rs, rsf, 100.0 * float(shard_parts.extractor) / maxf(1.0, float(shard_parts.total)), rr, active_cores, exp_cores, rcr, active_veins, active_bosses, seed_count, seconds])
 		_check(active_shards > 0.0 and exp_shards > 0.0 and rs >= 0.90 and rs <= 1.08, "config %d : éclats actifs proches de l'estimation hors-ligne" % cfg_idx)
-		_check(strike_shards > 0.0 and exp_shards - pass_shards > 0.0 and rsf >= 0.86 and rsf <= 1.06, "config %d : éclats de frappes proches du modèle automatique" % cfg_idx)
+		_check(strike_shards > 0.0 and exp_strikes > 0.0 and rsf >= 0.86 and rsf <= 1.06, "config %d : éclats de frappes proches du modèle automatique" % cfg_idx)
 		_check(active_research > 0.0 and exp_research > 0.0 and rr >= 0.94 and rr <= 1.06, "config %d : Savoir actif proche du hors-ligne" % cfg_idx)
-		_check(active_cores > 0.0 and exp_cores > 0.0 and rcr >= 0.85 and rcr <= 1.15, "config %d : Noyaux actifs proches du hors-ligne" % cfg_idx)
+		# Les Noyaux sont des gains discrets et rares sur 600 s : on tolère l'arrondi entier inévitable.
+		_check(active_cores > 0.0 and exp_cores > 0.0 and absf(active_cores - exp_cores) <= maxf(2.5, 0.15 * exp_cores), "config %d : Noyaux actifs proches du hors-ligne" % cfg_idx)
 		_check(active_blocks > 0.0 and exp_blocks > 0.0 and rbl >= 0.94 and rbl <= 1.06, "config %d : rythme de fracture proche du hors-ligne" % cfg_idx)
 	# Jade : la régénération de phase 2 dépend du DPS automatique et les frappes
 	# touchent un mélange de filons plus riche que les fractures (gardiens, veines).
@@ -1988,22 +1999,38 @@ func _test_v3_migration() -> void:
 		"stats": {"blocks_broken": 321, "prestiges": 2}
 	}
 	var s: Dictionary = logic.sanitize_state(v2)
-	_check(int(s.version) == 3 and int(s.shards) == 777 and int(s.crystals) == 12 and logic.upgrade_level(s, "pickaxe") == 4, "v2 → v3 : version et ressources conservées")
+	_check(int(s.version) == 4 and int(s.shards) == 777 and int(s.crystals) == 12 and logic.upgrade_level(s, "pickaxe") == 4, "v2 → v4 : version et ressources conservées")
 	_check(logic.machine_level(s, "drill") == 3 and logic.tech_level(s, "frappe") == 2 and logic.seal_level(s, "eveil_faille") == 1 and logic.relic_level(s, "plume") == 2, "v2 → v3 : machines, technologies, sceaux et reliques conservés")
 	_check(int(s.collection.get(ore_id, 0)) == 3 and int(s.collection.get(rare_id, 0)) == 1 and int(s.stats.blocks_broken) == 321 and int(s.stats.prestiges) == 2, "v2 → v3 : Codex et statistiques conservés")
 	_check(s.ore_stock.is_empty() and s.ore_mined.is_empty() and int(s.module_kits) == 0 and s.machine_modes.is_empty() and s.machine_modules.is_empty() and String(s.doctrine) == "" and int(logic.expedition_wins(s)) == 0 and logic.expedition_active(s).is_empty(), "v2 → v3 : nouveaux champs initialisés sans réinitialiser l'ancienne progression")
 	_check(logic.biomes_owned(s) == 3 and logic.depth_unlocked(s, 0, 1) and logic.eternal_spec_level(s, "origine") == 0, "v2 → v3 : sanctuaires, profondeurs et spécialisations cohérents")
 	var v1 := {"version": 1, "shards": 40, "upgrades": {"pickaxe": 2}, "collection": {}}
 	var m1: Dictionary = logic.sanitize_state(v1)
-	_check(int(m1.version) == 3 and int(m1.shards) == 40 and logic.upgrade_level(m1, "pickaxe") == 2 and String(m1.doctrine) == "" and m1.ore_stock.is_empty(), "v1 → v3 : ancienne sauvegarde chargée sans perte")
+	_check(int(m1.version) == 4 and int(m1.shards) == 40 and logic.upgrade_level(m1, "pickaxe") == 2 and String(m1.doctrine) == "" and m1.ore_stock.is_empty(), "v1 → v4 : ancienne sauvegarde chargée sans perte")
 	var corrupted := {"version": 3, "ore_stock": {"inconnu": 5, ore_id: -4}, "module_kits": "abc", "doctrine": "xxx", "next_doctrine": 42, "machine_modes": {"drill": "hack"}, "machine_modules": {"drill": "oui", "inconnu": true}, "expeditions": {"wins": -5, "active": "bad"}, "eternal_specs": {"origine": "abc"}}
 	var c: Dictionary = logic.sanitize_state(corrupted)
 	_check(c.ore_stock.is_empty() and int(c.module_kits) == 0 and String(c.doctrine) == "" and String(c.next_doctrine) == "" and c.machine_modes.is_empty(), "sauvegarde V3 corrompue : valeurs invalides nettoyées")
 	_check(not c.machine_modules.has("inconnu") and bool(c.machine_modules.get("drill", false)) and logic.expedition_wins(c) == 0 and logic.expedition_active(c).is_empty() and logic.eternal_spec_level(c, "origine") == 0, "sauvegarde V3 corrompue : aucune exception, valeurs bornées")
 	var hostile := {"version": {"bad": 1}, "shards": {"x": 2}, "module_kits": [1], "last_seen": {"a": 1}, "eternal_specs": {"origine": {"a": 1}}, "ore_stock": {ore_id: [9]}, "assisted_prestige": {"threshold_pct": {"x": 1}}, "stats": {"blocks_broken": {"bad": 1}, "damage_dealt": "abc"}}
 	var h: Dictionary = logic.sanitize_state(hostile)
-	_check(int(h.version) == 3 and int(h.shards) == 0 and int(h.module_kits) == 0 and float(h.last_seen) == 0.0 and h.ore_stock.is_empty() and int(h.stats.blocks_broken) == 0 and float(h.stats.damage_dealt) == 0.0, "sauvegarde hostile (objets/listes aux places scalaires) : aucune exception, valeurs par défaut")
+	_check(int(h.version) == 4 and int(h.shards) == 0 and int(h.module_kits) == 0 and float(h.last_seen) == 0.0 and h.ore_stock.is_empty() and int(h.stats.blocks_broken) == 0 and float(h.stats.damage_dealt) == 0.0, "sauvegarde hostile (objets/listes aux places scalaires) : aucune exception, valeurs par défaut")
 	_check(int(h.assisted_prestige.threshold_pct) == GameData.ASSISTED_PRESTIGE_DEFAULT_PCT and logic.eternal_spec_level(h, "origine") == 0, "champs imbriqués hostiles réparés")
+	# Migration v3 → v4 : contrats absents initialisés à zéro et accumulateurs de production à zéro.
+	_check(s.contracts is Dictionary and String(s.contracts.active) == "" and s.contracts.progress.is_empty() and s.contracts.tiers.is_empty() and int(s.stats.contracts_claimed) == 0, "v2 → v4 : contrats initialisés sans toucher aux acquis")
+	_check(_near(float(s.extractor_acc), 0.0) and _near(float(s.drone_acc), 0.0) and _near(float(s.refinery_acc), 0.0), "v2 → v4 : accumulateurs de production continue initialisés")
+	var v3 := {"version": 3, "shards": 321, "research": 22, "cores": 3, "machines": {"drill": 2, "extractor": 1}, "contracts": "corrompu"}
+	var m3: Dictionary = logic.sanitize_state(v3)
+	_check(int(m3.version) == 4 and int(m3.shards) == 321 and int(m3.research) == 22 and int(m3.cores) == 3 and logic.machine_level(m3, "extractor") == 1, "v3 → v4 : ressources et machines conservées")
+	_check(m3.contracts is Dictionary and String(m3.contracts.active) == "" and m3.contracts.progress.is_empty() and m3.contracts.tiers.is_empty(), "v3 → v4 : contrats corrompus remplacés par un état vide")
+	var bad_contracts: Dictionary = logic.sanitize_state({"version": 4, "contracts": {"active": "inconnu", "progress": {"veines": -9, "inconnu": 50, "gardien": 4.0e30}, "tiers": {"veines": "abc", "gardien": 99, "inconnu": 3}}})
+	_check(String(bad_contracts.contracts.active) == "" and not bad_contracts.contracts.progress.has("veines") and not bad_contracts.contracts.progress.has("inconnu") and int(bad_contracts.contracts.progress.get("gardien", 0)) == int(GameData.MAX_ECONOMY_VALUE), "contrats corrompus : contrat inconnu retiré, progression bornée à MAX")
+	_check(int(bad_contracts.contracts.tiers.get("gardien", 0)) == GameData.CONTRACT_MAX_TIERS and not bad_contracts.contracts.tiers.has("veines") and not bad_contracts.contracts.tiers.has("inconnu"), "contrats corrompus : paliers bornés au maximum")
+	var locked_active_contract: Dictionary = logic.sanitize_state({"version": 4, "contracts": {"active": "tri"}})
+	_check(String(locked_active_contract.contracts.active) == "", "contrat principal verrouillé retiré au chargement")
+	var maxed_active_contract: Dictionary = logic.sanitize_state({"version": 4, "machines": {"drill": 1}, "contracts": {"active": "veines", "tiers": {"veines": GameData.CONTRACT_MAX_TIERS}}})
+	_check(String(maxed_active_contract.contracts.active) == "" and logic.contract_tier(maxed_active_contract, "veines") == GameData.CONTRACT_MAX_TIERS, "contrat principal maîtrisé retiré au chargement")
+	var valid_active_contract: Dictionary = logic.sanitize_state({"version": 4, "machines": {"drill": 1}, "contracts": {"active": "veines", "tiers": {"veines": 2}}})
+	_check(String(valid_active_contract.contracts.active) == "veines" and logic.contract_tier(valid_active_contract, "veines") == 2, "contrat principal valide conservé au chargement")
 	var rec := _fresh(0.0)
 	rec.stats.taps = 10
 	rec.stats.blocks_broken = 5
@@ -2207,6 +2234,289 @@ func _test_balance_progression() -> void:
 		total_events += logic.tick_auto(s2, 5000.0 + float(i), rng, 1.0).size()
 	_check(total_events >= 25, "la Sentinelle frappe régulièrement")
 	_check(int(s2.shards) > 0, "la Sentinelle rapporte des éclats")
+
+
+func _test_active_continuous_production() -> void:
+	print("• V4 : production continue active et ventilation hors-ligne")
+	# Extracteur seul : éclats en continu, sans événement de frappe, sans perte d'arrondi.
+	var ex := _fresh(0.0)
+	ex.machines["extractor"] = 2
+	var pps: float = logic.extractor_pps(ex)
+	var rng_sim := RandomNumberGenerator.new()
+	rng_sim.seed = 4242
+	var auto_events: Array = []
+	for i in 2400:
+		auto_events.append_array(logic.tick_auto(ex, 10.0 + float(i + 1) * 0.25, rng_sim, 0.25))
+	var expected_shards := int(floor(pps * 600.0))
+	_check(expected_shards > 0 and int(ex.shards) == expected_shards and int(ex.stats.total_shards_earned) == expected_shards and int(ex.run_shards_earned) == expected_shards, "active : l'Extracteur produit des éclats en continu, comptés dans les statistiques")
+	_check(auto_events.is_empty(), "active : la production continue ne crée pas de fausse frappe")
+	_check(float(ex.extractor_acc) >= 0.0 and float(ex.extractor_acc) < 1.0, "active : report fractionnaire de l'Extracteur borné")
+	# Drones seuls : Savoir en continu (sans le forfait hors-ligne, réservé à l'absence).
+	var dr := _fresh(0.0)
+	dr.machines["drone"] = 2
+	var rps: float = logic.drone_rps(dr)
+	for i in 2400:
+		logic.tick_auto(dr, 10.0 + float(i + 1) * 0.25, rng_sim, 0.25)
+	var expected_research := int(floor(rps * 600.0))
+	_check(expected_research > 0 and int(dr.research) == expected_research and int(dr.stats.research_earned) == expected_research, "active : les Drones produisent du Savoir en continu")
+	_check(_near(logic.offline_research_s(dr), rps + float(logic.machine_level(dr, "drone")) * float(GameData.DRONE_OFFLINE_FLAT)), "hors-ligne : les Drones gardent leur forfait propre en plus du taux actif")
+	# Raffinerie seule : Noyaux en continu.
+	var rf := _fresh(0.0)
+	rf.machines["refinery"] = 2
+	var cps: float = logic.refinery_cps(rf)
+	for i in 2400:
+		logic.tick_auto(rf, 10.0 + float(i + 1) * 0.25, rng_sim, 0.25)
+	var expected_cores := int(floor(cps * 600.0))
+	_check(expected_cores >= 1 and int(rf.cores) == expected_cores and int(rf.stats.cores_earned) == expected_cores, "active : la Raffinerie produit des Noyaux en continu")
+	# Sans automatisation, aucune production continue.
+	var none := _fresh(0.0)
+	logic.tick_auto(none, 10.0, rng_sim, 5.0)
+	_check(int(none.shards) == 0 and int(none.research) == 0 and int(none.cores) == 0, "sans machine ni Sentinelle : aucune production")
+	# Ventilation hors-ligne : les parts affichées sont exactes et additives.
+	var off := _fresh(0.0)
+	off.machines["extractor"] = 1
+	off.machines["drone"] = 1
+	off.machines["refinery"] = 1
+	off.upgrades["sentinel"] = 3
+	off.machines["reactor"] = 20
+	var sp: Dictionary = logic.offline_shards_parts(off)
+	_check(float(sp.strikes) > 0.0 and float(sp.extractor) > 0.0 and _near(float(sp.total), float(sp.strikes) + float(sp.extractor)) and _near(logic.offline_sps(off), float(sp.total)), "hors-ligne : éclats ventilés entre frappes et Extracteur")
+	var rp: Dictionary = logic.offline_research_parts(off)
+	_check(float(rp.drones) > 0.0 and float(rp.breaks) > 0.0 and float(rp.drones) > logic.drone_rps(off) and _near(logic.offline_research_s(off), float(rp.total)), "hors-ligne : Savoir ventilé entre Drones (forfait inclus) et fractures")
+	var cp: Dictionary = logic.offline_cores_parts(off)
+	_check(float(cp.refinery) > 0.0 and float(cp.breaks) > 0.0 and _near(logic.offline_cores_s(off), float(cp.total)), "hors-ligne : Noyaux ventilés entre Raffinerie et fractures")
+	off.last_seen = 0.0
+	var res: Dictionary = logic.apply_offline(off, 3600.0)
+	var bd: Dictionary = res.breakdown
+	_check(int(bd.shards_strikes) + int(bd.shards_extractor) == int(res.shards) and int(bd.shards_extractor) > 0 and int(bd.shards_strikes) > 0, "hors-ligne : ventilation des éclats cohérente avec le total")
+	_check(int(bd.research_drones) + int(bd.research_breaks) == int(res.research) and int(bd.research_drones) > 0, "hors-ligne : ventilation du Savoir cohérente avec le total")
+	_check(int(bd.cores_refinery) + int(bd.cores_breaks) == int(res.cores), "hors-ligne : ventilation des Noyaux cohérente avec le total")
+	var empty: Dictionary = logic.apply_offline(_fresh(0.0), 60.0)
+	_check(empty.breakdown is Dictionary and int(empty.shards) == 0 and int(empty.breakdown.shards_extractor) == 0, "hors-ligne : moins d'une minute, ventilation à zéro")
+
+
+func _test_economy_caps() -> void:
+	print("• V4 : plafonds économiques")
+	var cap := int(DataScript.MAX_ECONOMY_VALUE)
+	var s := _fresh(0.0)
+	s.shards = cap - 5
+	s.crystals = cap - 5
+	s.stardust = cap - 5
+	s.research = cap - 5
+	s.cores = cap - 5
+	s.run_shards_earned = cap - 5
+	s.stats.total_shards_earned = cap - 5
+	s.stats.crystals_earned = cap - 5
+	s.stats.research_earned = cap - 5
+	s.stats.cores_earned = cap - 5
+	s.stats.stardust_earned = cap - 5
+	logic._add_shards(s, 100)
+	logic._add_crystals(s, 100)
+	logic._add_stardust(s, 100)
+	logic._add_research(s, 100)
+	logic._add_cores(s, 100)
+	_check(int(s.shards) == cap and int(s.crystals) == cap and int(s.stardust) == cap and int(s.research) == cap and int(s.cores) == cap, "ajouts de monnaies plafonnés à MAX_ECONOMY_VALUE")
+	_check(int(s.run_shards_earned) == cap and int(s.stats.best_run_shards) == cap and int(s.stats.total_shards_earned) == cap and int(s.stats.crystals_earned) == cap and int(s.stats.research_earned) == cap and int(s.stats.cores_earned) == cap and int(s.stats.stardust_earned) == cap, "statistiques de gains plafonnées")
+	logic._add_shards(s, cap)
+	_check(int(s.shards) == cap and int(s.run_shards_earned) == cap, "second ajout massif : plafond stable, aucun débordement négatif")
+	var neg := _fresh(0.0)
+	logic._add_shards(neg, -50)
+	logic._add_cores(neg, -1)
+	_check(int(neg.shards) == 0 and int(neg.cores) == 0 and int(neg.stats.total_shards_earned) == 0, "ajouts négatifs ignorés")
+	_check(logic._saturating_add(cap - 1, cap) == cap and logic._saturating_add(cap, cap) == cap and logic._capped_gain(1.0e300, 3600.0) == cap and logic._capped_value(1.0e300, true) == cap and logic._capped_value(INF) == cap, "helpers de plafonnement : valeurs extrêmes et infinies bornées")
+	# Coûts croissants.
+	var c := _fresh(0.0)
+	c.upgrades["pickaxe"] = 9999
+	_check(logic.get_upgrade_cost(c, "pickaxe") == cap, "coût d'amélioration extrême plafonné")
+	var m := _fresh(0.0)
+	m.machines["drill"] = 9999
+	m.empire_scale = 1.0e12
+	_check(logic.machine_cost(m, "drill") == cap, "coût de machine extrême plafonné")
+	var t := _fresh(0.0)
+	t.techs["frappe"] = 0
+	_check(int(logic.tech_cost_info(t, "frappe").research) == 160 and int(logic.tech_cost_info(t, "frappe").cores) == 0, "coût de technologie normal inchangé")
+	# Renaissance au plafond.
+	var p := _fresh(0.0)
+	p.stardust = cap
+	p.stats.stardust_earned = cap
+	p.stats.prestiges = 1
+	p.run_shards_earned = logic.prestige_threshold(p)
+	var reward: int = logic.prestige(p)
+	_check(reward > 0 and int(p.stardust) == cap and int(p.stats.stardust_earned) == cap, "récompense de Renaissance plafonnée sans dépassement")
+	p.stats.prestiges = 100000
+	_check(logic.prestige_threshold(p) == cap and logic.prestige_reward(p) == 0, "seuil de Renaissance extrême plafonné")
+	# Quête, rituel et raffinage au plafond.
+	var q := _fresh(0.0)
+	q.shards = cap
+	q.crystals = cap
+	q.daily.taps = 999999
+	q.quests = {"date": TODAY, "ids": ["taps", "blocks", "fevers"], "claimed": [false, false, false]}
+	_check(logic.is_quest_claimable(q, 0) and bool(logic.claim_quest(q, 0).ok) and int(q.shards) == cap and int(q.crystals) == cap, "récompense de quête plafonnée")
+	var b := _fresh(0.0)
+	b.shards = cap
+	b.crystals = cap
+	b.blessing = {"streak": 6, "last_date": YESTERDAY}
+	_check(bool(logic.claim_blessing(b, TODAY, YESTERDAY).ok) and int(b.shards) == cap and int(b.crystals) == cap, "rituel du jour plafonné")
+	var rs := _fresh(0.0)
+	rs.shards = cap
+	rs.ore_stock["aube_0_0"] = 100
+	rs.ore_stock["aube_0_1"] = 100
+	var rr: Dictionary = logic.refine(rs, "eclats")
+	_check(bool(rr.ok) and int(rs.shards) == cap and logic.ore_category_stock(rs, "commun") < 200, "raffinage d'éclats plafonné, minerais bien consommés")
+	# Butin hors-ligne au plafond.
+	var full := _fresh(0.0)
+	full.machines["extractor"] = 5
+	full.machines["drone"] = 5
+	full.machines["refinery"] = 5
+	full.upgrades["sentinel"] = 5
+	full.machines["reactor"] = 20
+	full.shards = cap
+	full.research = cap
+	full.cores = cap
+	full.last_seen = 0.0
+	var off: Dictionary = logic.apply_offline(full, 3600.0)
+	_check(int(off.shards) > 0 and int(full.shards) == cap and int(full.research) == cap and int(full.cores) == cap, "butin hors-ligne plafonné sans dépassement")
+	# Sauvegarde corrompue : valeurs énormes, négatives ou textuelles.
+	var raw := {"version": 3, "shards": 1.0e30, "crystals": -5, "stardust": 2.0e19, "research": 9.5e18, "cores": "999999999999999999999999999999", "run_shards_earned": 1.0e30, "upgrades": {"pickaxe": 1.0e30}, "stats": {"total_shards_earned": 1.0e30, "prestiges": 1.0e30, "blocks_broken": -4}}
+	var san: Dictionary = logic.sanitize_state(raw)
+	_check(int(san.shards) == cap and int(san.stardust) == cap and int(san.research) == cap and int(san.run_shards_earned) == cap, "sauvegarde corrompue : monnaies énormes plafonnées à MAX")
+	_check(int(san.crystals) == 0 and int(san.cores) >= 0 and int(san.cores) <= cap, "sauvegarde corrompue : monnaie négative ou textuelle bornée sans exception")
+	_check(int(san.stats.total_shards_earned) == cap and int(san.stats.prestiges) == 100000 and int(san.stats.blocks_broken) == 0 and logic.upgrade_level(san, "pickaxe") == 9999, "sauvegarde corrompue : statistiques, Renaissances et améliorations bornées")
+	_check(logic.prestige_threshold(san) == cap, "seuil de Renaissance d'une sauvegarde extrême plafonné")
+	var json_round: Dictionary = logic.sanitize_state(JSON.parse_string(JSON.stringify(san)))
+	_check(int(json_round.shards) == cap and int(json_round.stats.prestiges) == 100000 and logic.prestige_threshold(json_round) == cap, "sauvegarde extrême relue après JSON sans débordement")
+
+
+func _test_contracts() -> void:
+	print("• V4 : contrats d'exploitation")
+	var s := _fresh(0.0)
+	_check(not logic.contracts_unlocked(s) and logic.contract_unlock_reason(s, "veines") != "" and not logic.set_active_contract(s, "veines"), "contrats verrouillés sans installation")
+	s.machines["drill"] = 1
+	_check(logic.contracts_unlocked(s) and logic.contract_unlock_reason(s, "veines") == "" and logic.contract_unlock_reason(s, "tri") != "" and logic.contract_unlock_reason(s, "faille") != "" and logic.contract_unlock_reason(s, "expedition") != "", "contrats de base ouverts avec la première machine, contrats spéciaux verrouillés")
+	_check(logic.set_active_contract(s, "veines") and String(s.contracts.active) == "veines", "contrat principal sélectionné")
+	_check(not logic.set_active_contract(s, "veines") and not logic.set_active_contract(s, "inconnu"), "contrat déjà principal ou inconnu refusé")
+	var info0: Dictionary = logic.contract_info(s, "veines")
+	_check(int(info0.target) == 4 and int(info0.progress) == 0 and not bool(info0.claimable) and bool(info0.active) and int(info0.crystals) == 3 and int(info0.research) == 30 and int(info0.ores.get("rare", 0)) == 1, "premier palier : cible, récompenses et minerais rares")
+	# Seul le contrat principal progresse : veines d'abord, les autres restent en pause.
+	s.block = logic._make_block(0, "vein", 1, 0)
+	s.block.hp = 1.0
+	logic.tap(s, 100.0, rng)
+	_check(logic.contract_progress_raw(s, "veines") == 1, "briser une grande veine alimente le contrat principal")
+	s.block = logic._make_block(0, "boss", 2, 0)
+	s.block.hp = 1.0
+	logic.tap(s, 101.0, rng)
+	_check(logic.contract_progress_raw(s, "gardien") == 0, "contrat non principal : aucune progression")
+	# Changer de contrat principal rend gardien actif, puis profondeur.
+	_check(logic.set_active_contract(s, "gardien"), "passage au contrat Gardien")
+	s.block = logic._make_block(0, "boss", 3, 0)
+	s.block.hp = 1.0
+	logic.tap(s, 102.0, rng)
+	_check(logic.contract_progress_raw(s, "gardien") == 1 and logic.contract_progress_raw(s, "veines") == 1, "vaincre un gardien alimente le contrat principal sans toucher aux autres")
+	s.depths_unlocked[0][1] = true
+	s.current_depth = 1
+	logic.set_active_contract(s, "profondeur")
+	s.block = logic._make_block(0, "normal", 4, 1)
+	s.block.hp = 1.0
+	logic.tap(s, 103.0, rng)
+	_check(logic.contract_progress_raw(s, "profondeur") == 1, "briser un filon en profondeur alimente Grands fonds quand il est principal")
+	var before_faille: int = logic.contract_progress_raw(s, "faille")
+	logic._contract_add(s, "faille", 1)
+	_check(logic.contract_progress_raw(s, "faille") == before_faille, "contrat verrouillé : aucune progression")
+	s.machines["conveyor"] = 1
+	_check(logic.set_active_contract(s, "tri"), "passage au contrat Tri sélectif")
+	logic.set_machine_mode(s, "conveyor", "rapide")
+	s.block = logic._make_block(0, "golden", 5, 0)
+	s.block.hp = 1.0
+	logic.tap(s, 104.0, rng)
+	_check(logic.contract_progress_raw(s, "tri") == 0, "mode Transport rapide : Tri sélectif ne progresse pas")
+	logic.set_machine_mode(s, "conveyor", "tri")
+	s.block = logic._make_block(0, "golden", 6, 0)
+	s.block.hp = 1.0
+	logic.tap(s, 105.0, rng)
+	_check(logic.contract_progress_raw(s, "tri") == 1, "mode Tri actif : les filons précieux alimentent Tri sélectif")
+	# Atelier : deux raffinages, contrat Fonderie actif.
+	logic.set_active_contract(s, "atelier")
+	s.ore_stock["aube_0_0"] = 100
+	s.ore_stock["aube_0_1"] = 100
+	_check(logic.refine(s, "eclats").ok and logic.refine(s, "eclats").ok and logic.contract_progress_raw(s, "atelier") == 2, "raffinages à l'atelier : contrat Fonderie alimenté")
+	# Réclamation d'un palier : récompenses, palier suivant, excédent conservé.
+	s.contracts.progress["veines"] = 4
+	var cry0 := int(s.crystals)
+	var res0 := int(s.research)
+	var rare0: int = logic.ore_category_stock(s, "rare")
+	var info1: Dictionary = logic.contract_info(s, "veines")
+	_check(bool(info1.claimable), "palier prêt à être réclamé")
+	var claim: Dictionary = logic.claim_contract(s, "veines")
+	_check(bool(claim.ok) and int(claim.tier) == 0 and logic.contract_tier(s, "veines") == 1 and logic.contract_progress_raw(s, "veines") == 0 and int(s.stats.contracts_claimed) == 1, "palier réclamé : rang suivant et compteur")
+	_check(int(s.crystals) == cry0 + 3 and int(s.research) == res0 + 30 and logic.ore_category_stock(s, "rare") == rare0 + 1, "récompenses du contrat créditées (cristaux, Savoir, minerais rares)")
+	var next_info: Dictionary = logic.contract_info(s, "veines")
+	_check(int(next_info.target) > int(info1.target) and int(next_info.crystals) > int(info1.crystals) and int(next_info.research) > int(info1.research), "cible et récompenses croissantes au palier suivant")
+	_check(not bool(logic.contract_info(s, "veines").claimable) and not bool(logic.claim_contract(s, "veines").ok), "palier suivant non réclamable sans progression")
+	s.contracts.progress["veines"] = int(next_info.target) + 2
+	_check(bool(logic.claim_contract(s, "veines").ok) and logic.contract_progress_raw(s, "veines") == 2, "excédent de progression conservé pour le palier suivant")
+	# Kit de module au troisième palier du contrat Gardien (module_every = 3).
+	s.contracts.tiers["gardien"] = 2
+	s.contracts.progress["gardien"] = int(logic.contract_target(GameData.contract("gardien"), 2))
+	var kits0 := int(s.module_kits)
+	var g2: Dictionary = logic.contract_info(s, "gardien")
+	_check(bool(g2.claimable) and int(g2.module_kits) == 1, "palier de contrat avec kit de module")
+	_check(bool(logic.claim_contract(s, "gardien").ok) and int(s.module_kits) == kits0 + 1 and logic.contract_tier(s, "gardien") == 3, "kit de module crédité au palier")
+	# Changer de contrat principal garde la progression.
+	var prog_saved: int = logic.contract_progress_raw(s, "gardien")
+	_check(logic.set_active_contract(s, "veines") and String(s.contracts.active) == "veines" and logic.contract_progress_raw(s, "gardien") == prog_saved, "changer de contrat principal conserve la progression")
+	# Contrats de fin de partie : Faille et expéditions exigeantes.
+	s.seals["eveil_faille"] = 1
+	s.biomes_unlocked[5] = true
+	s.current_biome = 5
+	s.current_depth = 0
+	_check(logic.contract_unlock_reason(s, "faille") == "" and logic.contract_unlock_reason(s, "expedition") == "", "Faille débloquée : contrats Faille et expéditions ouverts")
+	_check(logic.set_active_contract(s, "faille"), "passage au contrat Faille")
+	s.block = logic._make_block(5, "normal", 7, 0)
+	s.block.hp = 1.0
+	logic.tap(s, 106.0, rng)
+	_check(logic.contract_progress_raw(s, "faille") == 1, "briser un filon dans la Faille alimente son contrat principal")
+	_check(logic.set_active_contract(s, "expedition"), "passage au contrat Expéditions exigeantes")
+	s.expeditions.wins = 0
+	logic.expedition_start(s, 0, 12345)
+	for i in 80:
+		if logic.expedition_active(s).is_empty():
+			break
+		if String(logic.expedition_active(s).phase) == "buff":
+			logic.expedition_choose_buff(s, 0)
+		else:
+			s.expeditions.active["hp"] = 1.0
+			logic.expedition_strike(s, rng, 200.0)
+	_check(logic.expedition_active(s).is_empty() and logic.expedition_wins(s) == 1 and logic.contract_progress_raw(s, "expedition") == 0, "expédition Exploration : le contrat exigeant ne progresse pas")
+	s.expeditions.wins = 1
+	logic.expedition_start(s, 1, 54321)
+	for i in 120:
+		if logic.expedition_active(s).is_empty():
+			break
+		if String(logic.expedition_active(s).phase) == "buff":
+			logic.expedition_choose_buff(s, 0)
+		else:
+			s.expeditions.active["hp"] = 1.0
+			logic.expedition_strike(s, rng, 300.0)
+	_check(logic.expedition_active(s).is_empty() and logic.expedition_wins(s) == 2 and logic.contract_progress_raw(s, "expedition") == 1, "expédition Descente : le contrat Expéditions exigeantes progresse")
+	var no_active := _fresh(0.0)
+	no_active.machines["drill"] = 1
+	_check(logic.recommended_action(no_active).contains("contrat principal"), "recommandation : choisir un contrat principal quand aucun n'est actif")
+	logic.set_active_contract(no_active, "veines")
+	_check(not logic.recommended_action(no_active).contains("contrat principal"), "recommandation : plus de rappel quand un contrat principal est actif")
+	# Contrat maîtrisé : plus de progression ni de réclamation.
+	s.contracts.tiers["gardien"] = GameData.CONTRACT_MAX_TIERS
+	s.contracts.progress["gardien"] = 999999
+	var maxed: Dictionary = logic.contract_info(s, "gardien")
+	_check(bool(maxed.maxed) and not bool(maxed.claimable) and int(maxed.tier) == GameData.CONTRACT_MAX_TIERS and not bool(logic.claim_contract(s, "gardien").ok), "contrat maîtrisé : plus de palier ni de réclamation")
+	# Recommandation contextuelle.
+	var rec := _fresh(0.0)
+	rec.machines["drill"] = 1
+	rec.contracts.progress["gardien"] = 1
+	_check(bool(logic.contract_info(rec, "gardien").claimable) and logic.recommended_action(rec).contains("contrat"), "recommandation : contrat prêt à être réclamé signalé")
+	# Sauvegarde JSON et assainissement.
+	var saved: Dictionary = logic.sanitize_state(JSON.parse_string(JSON.stringify(s)))
+	_check(String(saved.contracts.active) == String(s.contracts.active) and logic.contract_tier(saved, "gardien") == GameData.CONTRACT_MAX_TIERS and logic.contract_progress_raw(saved, "expedition") == 1 and int(saved.stats.contracts_claimed) == int(s.stats.contracts_claimed), "contrats relus depuis la sauvegarde JSON")
+	_check(not logic.claim_contract(rec, "veines").ok and int(rec.crystals) == 0, "contrat non prêt : réclamation refusée sans effet")
 
 
 func _test_save_rotation() -> void:

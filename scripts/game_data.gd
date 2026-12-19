@@ -4,7 +4,7 @@ extends RefCounted
 ## Tous les contenus (textes, biomes, reliques, défis) sont originaux.
 
 const GAME_TITLE := "Block Miner"
-const SAVE_VERSION := 3
+const SAVE_VERSION := 4
 
 const BASE_BLOCK_HP := 30.0
 const BASE_BLOCK_REWARD := 12.0
@@ -755,6 +755,37 @@ const ETERNAL_SPECS := [
 ]
 const ETERNAL_RESPEC_CORES := 25
 
+# Contrats d'exploitation : objectifs renouvelables par paliers, un contrat principal à la fois.
+const CONTRACT_MAX_TIERS := 8
+const CONTRACT_TARGET_GROWTH := 1.80
+const CONTRACT_REWARD_GROWTH := 1.30
+const CONTRACT_ORE_GROWTH := 1.20
+const CONTRACT_STARDUST_GROWTH := 1.15
+const CONTRACT_MODULE_KIT_MAX_PER_TIER := 1
+const CONTRACTS := [
+	{"id": "veines", "name": "Moisson de veines", "desc": "Briser %s grandes veines.", "icon": "gem", "color": "#FFB86B",
+		"metric": "veins", "target": 4, "growth": 1.8, "unlock": "machines",
+		"reward": {"crystals": 3, "research": 30, "ores": {"rare": 1}}, "module_every": 4},
+	{"id": "gardien", "name": "Chasse aux gardiens", "desc": "Vaincre %s gardiens.", "icon": "crown", "color": "#C5B4FF",
+		"metric": "bosses", "target": 1, "growth": 1.85, "unlock": "machines",
+		"reward": {"cores": 2, "research": 60, "crystals": 2}, "module_every": 3},
+	{"id": "atelier", "name": "Fonderie de l'atelier", "desc": "Réaliser %s raffinages à l'atelier.", "icon": "refinery", "color": "#5FF3E0",
+		"metric": "refines", "target": 2, "growth": 1.8, "unlock": "machines",
+		"reward": {"crystals": 3, "research": 40, "ores": {"rare": 1}}, "module_every": 4},
+	{"id": "profondeur", "name": "Grands fonds", "desc": "Briser %s filons en profondeur (Prof. 1 ou plus).", "icon": "depth", "color": "#6DB5FF",
+		"metric": "depth_breaks", "target": 25, "growth": 1.8, "unlock": "machines",
+		"reward": {"crystals": 2, "research": 40, "ores": {"rare": 1}}, "module_every": 4},
+	{"id": "tri", "name": "Tri sélectif", "desc": "Briser %s filons précieux avec le Convoyeur en mode Tri.", "icon": "conveyor", "color": "#FFD36A",
+		"metric": "tri_breaks", "target": 5, "growth": 1.8, "unlock": "conveyor",
+		"reward": {"crystals": 4, "cores": 1, "ores": {"rare": 1, "industriel": 2}}, "module_every": 4},
+	{"id": "expedition", "name": "Expéditions exigeantes", "desc": "Terminer %s expéditions en difficulté Descente ou plus.", "icon": "boussole", "color": "#FF7D8A",
+		"metric": "expeditions_hard", "target": 1, "growth": 1.85, "unlock": "expeditions",
+		"reward": {"stardust": 1, "research": 80, "cores": 3}, "module_every": 3},
+	{"id": "faille", "name": "Éclats de la Faille", "desc": "Briser %s filons dans la Faille Primordiale.", "icon": "core", "color": "#FFE6A8",
+		"metric": "faille_breaks", "target": 30, "growth": 1.8, "unlock": "faille",
+		"reward": {"stardust": 1, "research": 100, "ores": {"primordial": 2, "exceptionnel": 1}}, "module_every": 4},
+]
+
 const BLESSING_SHARDS := [150, 250, 400, 600, 850, 1200, 2000]
 const BLESSING_CRYSTALS := [1, 1, 2, 2, 3, 3, 5]
 
@@ -944,6 +975,10 @@ static func expedition_difficulty(idx: int) -> Dictionary:
 
 static func expedition_buff(id: String) -> Dictionary:
 	return find_def(EXPEDITION_BUFFS, id)
+
+
+static func contract(id: String) -> Dictionary:
+	return find_def(CONTRACTS, id)
 
 
 static func ore_category(ore_def: Dictionary) -> String:

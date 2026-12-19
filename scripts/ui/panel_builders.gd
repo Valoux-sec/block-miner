@@ -1253,7 +1253,119 @@ static func build_expedition_content(state: Dictionary, on_start: Callable, on_s
 	return v
 
 
-static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable(), on_claim_challenge: Callable = Callable(), on_expedition_open: Callable = Callable(), on_start_eternal: Callable = Callable(), on_claim_eternal: Callable = Callable(), on_abandon_eternal: Callable = Callable()) -> Control:
+static func _contract_category_name(cat: String) -> String:
+	for def in GameData.ORE_CATEGORIES:
+		if String(def.id) == cat:
+			return String(def.name)
+	return cat
+
+
+static func _contract_reward_text(reward: Dictionary) -> String:
+	var parts: Array = []
+	var cr := int(reward.get("crystals", 0))
+	if cr > 0:
+		parts.append("+%d cristal%s" % [cr, "s" if cr > 1 else ""])
+	var co := int(reward.get("cores", 0))
+	if co > 0:
+		parts.append("+%d noyau%s" % [co, "x" if co > 1 else ""])
+	var re := int(reward.get("research", 0))
+	if re > 0:
+		parts.append("+%s savoir" % GameData.format_number(re))
+	var st := int(reward.get("stardust", 0))
+	if st > 0:
+		parts.append("+%d poussière" % st)
+	var mk := int(reward.get("module_kits", 0))
+	if mk > 0:
+		parts.append("+%d kit%s de module" % [mk, "s" if mk > 1 else ""])
+	var ores: Dictionary = reward.get("ores", {}) if reward.get("ores", {}) is Dictionary else {}
+	for cat in ores.keys():
+		var qty := int(ores[cat])
+		if qty > 0:
+			parts.append("+%d minerai%s %s" % [qty, "s" if qty > 1 else "", _contract_category_name(String(cat)).to_lower()])
+	return " • ".join(parts) if not parts.is_empty() else "Récompense"
+
+
+static func _append_contracts_section(v: VBoxContainer, state: Dictionary, on_set_contract: Callable, on_claim_contract: Callable) -> void:
+	var logic = Game.logic
+	v.add_child(_section_title("CONTRATS D'EXPLOITATION", C_TEAL.lightened(0.15)))
+	v.add_child(UiKit.make_label("Des objectifs permanents par paliers : choisis un contrat principal, poursuis-le à ton rythme et réclame des ressources utiles. Seul le contrat principal progresse ; changer de contrat principal conserve la progression de chacun.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	if not logic.contracts_unlocked(state):
+		_append_locked_card(v, "Contrats verrouillés", "Construis ta première installation dans l'Empire minier pour ouvrir les contrats d'exploitation.")
+		return
+	var active_id := ""
+	var raw_contracts = state.get("contracts", {})
+	if raw_contracts is Dictionary:
+		active_id = String(raw_contracts.get("active", ""))
+	if active_id == "" or logic.contract_unlock_reason(state, active_id) != "":
+		v.add_child(UiKit.make_label("Aucun contrat principal sélectionné : choisis-en un pour qu'il progresse.", 27, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	elif logic.contract_tier(state, active_id) >= int(GameData.CONTRACT_MAX_TIERS):
+		v.add_child(UiKit.make_label("Contrat principal maîtrisé : choisis-en un nouveau pour continuer.", 27, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var locked_names: Array = []
+	for def in GameData.CONTRACTS:
+		var cid := String(def.id)
+		var info: Dictionary = logic.contract_info(state, cid)
+		if not bool(info.get("unlocked", false)):
+			locked_names.append("%s (%s)" % [String(def.name), String(info.lock_reason).trim_suffix(".")])
+			continue
+		var col := Color(String(def.color))
+		var maxed := bool(info.maxed)
+		var can_claim := bool(info.claimable)
+		var is_active := bool(info.active)
+		var card := UiKit.make_panel(UiKit.card_hi_box(Color(col, 0.5), 24, 16) if can_claim else UiKit.card_box(24, 16))
+		var row := UiKit.make_row(16)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		card.add_child(row)
+		var badge := UiKit.make_badge(String(def.icon), col if not maxed else Color(0.5, 0.58, 0.72), 72.0)
+		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(badge)
+		var info_col := UiKit.make_col(4)
+		info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(info_col)
+		var head := UiKit.make_row(10)
+		info_col.add_child(head)
+		var name_l := UiKit.make_label(String(def.name), 34, C_TEXT if not maxed else C_MUTED, "bold")
+		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(name_l)
+		if is_active and not maxed:
+			head.add_child(UiKit.make_pill("Principal", C_GOLD, 24))
+		head.add_child(UiKit.make_pill("Palier %d / %d" % [int(info.tier), int(info.max_tier)] if not maxed else "Maîtrisé", col if not maxed else C_GREEN, 24))
+		info_col.add_child(UiKit.make_label(String(info.desc), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+		if not maxed:
+			var prow := UiKit.make_row(10)
+			info_col.add_child(prow)
+			var bar := UiKit.make_bar(float(info.ratio), 1.0, col, 14.0)
+			bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			prow.add_child(bar)
+			var prog_l := UiKit.make_label("%s / %s" % [GameData.format_number(int(info.progress)), GameData.format_number(int(info.target))], 26, col.lightened(0.25), "num")
+			prog_l.size_flags_horizontal = Control.SIZE_SHRINK_END
+			prow.add_child(prog_l)
+			info_col.add_child(UiKit.make_label(_contract_reward_text(info.get("reward", {})), 25, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		var action := UiKit.make_col(6)
+		action.custom_minimum_size.x = 196.0
+		action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(action)
+		var claim_state := "Réclamer" if can_claim else ("Maîtrisé" if maxed else "En cours")
+		var claim_btn := UiKit.make_button(claim_state, "primary" if can_claim else "secondary", 196.0, 30, UiKit.TOUCH_MIN)
+		claim_btn.accessibility_name = "Contrat %s : %s" % [String(def.name), claim_state]
+		claim_btn.set_meta("focus_id", "contract_claim_%s" % cid)
+		claim_btn.disabled = not can_claim
+		if on_claim_contract.is_valid():
+			claim_btn.pressed.connect(on_claim_contract.bind(cid))
+		action.add_child(claim_btn)
+		var active_btn := UiKit.make_button("Principal" if is_active else "Choisir", "secondary", 196.0, 28, UiKit.TOUCH_MIN)
+		active_btn.accessibility_name = ("Contrat principal : %s" if is_active else "Définir %s comme contrat principal") % String(def.name)
+		active_btn.set_meta("focus_id", "contract_pick_%s" % cid)
+		active_btn.disabled = is_active or maxed
+		if on_set_contract.is_valid():
+			active_btn.pressed.connect(on_set_contract.bind(cid))
+		action.add_child(active_btn)
+		v.add_child(card)
+	if not locked_names.is_empty():
+		v.add_child(UiKit.make_label("Contrats à venir : " + " · ".join(locked_names), 25, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+
+
+static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable(), on_claim_challenge: Callable = Callable(), on_expedition_open: Callable = Callable(), on_start_eternal: Callable = Callable(), on_claim_eternal: Callable = Callable(), on_abandon_eternal: Callable = Callable(), on_set_contract: Callable = Callable(), on_claim_contract: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("DÉFIS DE L'AUBE", "Défis", "Des objectifs quotidiens, un rituel et des exploits pour transformer chaque session en récompense.", C_TEAL)
 	var scroll: ScrollContainer = parts[0]
@@ -1349,6 +1461,7 @@ static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_b
 		qaction.add_child(qbtn)
 		v.add_child(qcard)
 
+	_append_contracts_section(v, state, on_set_contract, on_claim_contract)
 	_append_expeditions_section(v, state, on_expedition_open)
 	_append_rendement_section(v, state, on_claim_challenge)
 	_append_eternal_challenges_section(v, state, on_start_eternal, on_claim_eternal, on_abandon_eternal)

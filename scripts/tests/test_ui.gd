@@ -1012,6 +1012,54 @@ func _run() -> void:
 	main.close_modal()
 	await get_tree().process_frame
 
+	# V4 : ventilation du butin hors-ligne et contrats d'exploitation.
+	main._open_offline_modal({"seconds": 3600, "shards": 1500, "rate": 0.4, "research": 30, "cores": 2, "cap_seconds": 43200, "breakdown": {"shards_strikes": 1000, "shards_extractor": 500, "research_drones": 10, "research_breaks": 20, "cores_refinery": 1, "cores_breaks": 1}})
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.modal_layer, "Extracteur +500") and _node_has_text(main.modal_layer, "Frappes auto +1") and _node_has_text(main.modal_layer, "Drones +10") and _node_has_text(main.modal_layer, "Fractures +20") and _node_has_text(main.modal_layer, "Raffinerie +1") and _node_has_text(main.modal_layer, "ne sont pas crédités hors-ligne"), "ventilation et limites du butin hors-ligne affichées")
+	main.close_modal()
+	await get_tree().process_frame
+	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
+	main.show_tab("quests")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "CONTRATS D'EXPLOITATION") and _node_has_text(main.panels_root, "Contrats verrouillés") and _find_named_button(main.panels_root, "Contrat Moisson de veines : Réclamer") == null, "contrats verrouillés sans installation")
+	Game.state.machines["extractor"] = 1
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.panels_root, "Aucun contrat principal sélectionné") and _node_has_text(main.panels_root, "Moisson de veines") and _node_has_text(main.panels_root, "Palier 0 / 8"), "contrats d'exploitation affichés avec paliers et rappel du contrat principal")
+	var pick_btn := _find_named_button(main.panels_root, "Définir Moisson de veines comme contrat principal")
+	_check(pick_btn != null and not pick_btn.disabled and pick_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "sélection du contrat principal disponible")
+	if pick_btn != null:
+		pick_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(String(Game.state.contracts.active) == "veines" and _node_has_text(main.panels_root, "Principal") and _node_has_text(main.toast_layer, "Contrat principal : Moisson de veines"), "contrat principal choisi depuis l'interface")
+	var active_btn_c := _find_named_button(main.panels_root, "Contrat principal : Moisson de veines")
+	_check(active_btn_c != null and active_btn_c.disabled and _find_named_button(main.panels_root, "Définir Moisson de veines comme contrat principal") == null, "bouton du contrat principal nommé et désactivé")
+	var claim_c := _find_named_button(main.panels_root, "Contrat Moisson de veines : En cours")
+	_check(claim_c != null and claim_c.disabled and claim_c.text == "En cours", "contrat en cours non réclamable")
+	Game.state.contracts.progress["veines"] = Game.logic.contract_target(GameData.contract("veines"), 0)
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	claim_c = _find_named_button(main.panels_root, "Contrat Moisson de veines : Réclamer")
+	_check(claim_c != null and not claim_c.disabled and claim_c.text == "Réclamer", "contrat terminé prêt à réclamer")
+	var crystals_before_c := int(Game.state.crystals)
+	if claim_c != null:
+		claim_c.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(Game.logic.contract_tier(Game.state, "veines") == 1 and int(Game.state.crystals) > crystals_before_c and _node_has_text(main.toast_layer, "Contrat réclamé : Moisson de veines (palier 1)") and _node_has_text(main.panels_root, "Palier 1 / 8"), "contrat réclamé depuis l'interface")
+	Game.state.contracts.tiers["veines"] = int(GameData.CONTRACT_MAX_TIERS)
+	Game.state.contracts.progress["veines"] = 0
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	claim_c = _find_named_button(main.panels_root, "Contrat Moisson de veines : Maîtrisé")
+	_check(claim_c != null and claim_c.disabled and claim_c.text == "Maîtrisé" and _node_has_text(main.panels_root, "Moisson de veines") and _node_has_text(main.panels_root, "Contrats à venir"), "contrat maîtrisé et contrats à venir affichés")
+
 	# V3 : atelier, modes et modules des machines, spécialisations éternelles.
 	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
 	await get_tree().process_frame

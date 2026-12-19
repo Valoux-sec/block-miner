@@ -67,6 +67,7 @@ func new_state(now: float = 0.0, today: String = "", yesterday: String = "") -> 
 		"machine_modes": {},
 		"machine_modules": {},
 		"expeditions": {"wins": 0, "active": {}},
+		"contracts": {"active": "", "progress": {}, "tiers": {}},
 		"last_now": 0.0,
 		"collection": {},
 		"collection_completed": {},
@@ -80,6 +81,9 @@ func new_state(now: float = 0.0, today: String = "", yesterday: String = "") -> 
 		"fever_end": 0.0,
 		"auto_timer": 0.0,
 		"drill_timer": 0.0,
+		"extractor_acc": 0.0,
+		"drone_acc": 0.0,
+		"refinery_acc": 0.0,
 		"run_shards_earned": 0,
 		"stats": _fresh_stats(),
 		"daily": _fresh_daily(""),
@@ -139,6 +143,29 @@ func _sanitize_eternal_challenges(raw) -> Dictionary:
 	return out
 
 
+func _sanitize_contracts(raw) -> Dictionary:
+	## Migration v3 → v4 : les contrats absents démarrent à zéro sans toucher aux acquis.
+	var out := {"active": "", "progress": {}, "tiers": {}}
+	if not (raw is Dictionary):
+		return out
+	var active := String(raw.get("active", ""))
+	if not GameData.contract(active).is_empty():
+		out.active = active
+	var raw_prog = raw.get("progress", {})
+	var raw_tiers = raw.get("tiers", {})
+	for def in GameData.CONTRACTS:
+		var cid := String(def.id)
+		if raw_prog is Dictionary:
+			var p := clampi(_safe_int(raw_prog.get(cid, 0)), 0, GameData.MAX_ECONOMY_VALUE)
+			if p > 0:
+				out.progress[cid] = p
+		if raw_tiers is Dictionary:
+			var t := clampi(_safe_int(raw_tiers.get(cid, 0)), 0, GameData.CONTRACT_MAX_TIERS)
+			if t > 0:
+				out.tiers[cid] = t
+	return out
+
+
 func _fresh_stats() -> Dictionary:
 	return {
 		"taps": 0, "crits": 0, "blocks_broken": 0, "bosses_defeated": 0,
@@ -151,7 +178,7 @@ func _fresh_stats() -> Dictionary:
 		"cores_earned": 0, "research_earned": 0, "legendary_bosses": 0,
 		"milestones_claimed": 0, "expeditions_started": 0, "expeditions_completed": 0,
 		"ores_refined": 0, "specs_bought": 0, "weak_points_hit": 0, "doctrines_chosen": 0,
-		"mastery_tiers_claimed": 0, "eternal_challenges_done": 0
+		"mastery_tiers_claimed": 0, "eternal_challenges_done": 0, "contracts_claimed": 0
 	}
 
 
@@ -163,12 +190,52 @@ func _safe_int(value, fallback: int = 0) -> int:
 	if value is int:
 		return int(value)
 	if value is float:
-		return fallback if not is_finite(value) else int(value)
+		if not is_finite(value):
+			return fallback
+		# Un flottant hors de la plage des entiers 64 bits ne doit jamais déborder à la conversion.
+		if value >= 9.0e18:
+			return 9000000000000000000
+		if value <= -9.0e18:
+			return -9000000000000000000
+		return int(value)
 	if value is bool:
 		return 1 if value else 0
-	if value is String and String(value).is_valid_int():
-		return int(value)
+	if value is String:
+		# Conversion manuelle : is_valid_int()/int() écrivent une erreur moteur sur un texte hors plage 64 bits.
+		var txt := String(value).strip_edges()
+		var neg := txt.begins_with("-")
+		var digits := txt.substr(1) if neg or txt.begins_with("+") else txt
+		if digits == "" or digits.length() > 19:
+			return fallback
+		for i in digits.length():
+			var ch := digits[i]
+			if ch < "0" or ch > "9":
+				return fallback
+		if digits.length() == 19 and digits > "9223372036854775807":
+			return -9000000000000000000 if neg else 9000000000000000000
+		return int(txt)
 	return fallback
+
+
+func _saturating_add(current: int, amount: int) -> int:
+	## Addition plafonnée à MAX_ECONOMY_VALUE : aucun débordement d'entier 64 bits possible.
+	if amount <= 0:
+		return clampi(current, 0, GameData.MAX_ECONOMY_VALUE)
+	var base := clampi(current, 0, GameData.MAX_ECONOMY_VALUE)
+	if base >= GameData.MAX_ECONOMY_VALUE:
+		return int(GameData.MAX_ECONOMY_VALUE)
+	var add := mini(amount, int(GameData.MAX_ECONOMY_VALUE))
+	if add >= GameData.MAX_ECONOMY_VALUE - base:
+		return int(GameData.MAX_ECONOMY_VALUE)
+	return base + add
+
+
+func _capped_gain(rate: float, seconds: float) -> int:
+	## Convertit un taux × une durée en entier plafonné, sans conversion flottante hors plage.
+	var raw := rate * seconds
+	if not is_finite(raw) or raw >= float(GameData.MAX_ECONOMY_VALUE):
+		return int(GameData.MAX_ECONOMY_VALUE)
+	return maxi(0, int(floor(raw)))
 
 
 func _safe_float(value, fallback: float = 0.0, lo: float = -1.0e18, hi: float = 1.0e18) -> float:
@@ -209,13 +276,13 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 	var raw_version := _safe_int(raw.get("version", 1), 1)
 	s.version = GameData.SAVE_VERSION
 
-	s.shards = maxi(0, _safe_int(raw.get("shards", 0)))
-	s.crystals = maxi(0, _safe_int(raw.get("crystals", 0)))
-	s.stardust = maxi(0, _safe_int(raw.get("stardust", 0)))
-	s.research = maxi(0, _safe_int(raw.get("research", 0)))
-	s.cores = maxi(0, _safe_int(raw.get("cores", 0)))
+	s.shards = clampi(_safe_int(raw.get("shards", 0)), 0, GameData.MAX_ECONOMY_VALUE)
+	s.crystals = clampi(_safe_int(raw.get("crystals", 0)), 0, GameData.MAX_ECONOMY_VALUE)
+	s.stardust = clampi(_safe_int(raw.get("stardust", 0)), 0, GameData.MAX_ECONOMY_VALUE)
+	s.research = clampi(_safe_int(raw.get("research", 0)), 0, GameData.MAX_ECONOMY_VALUE)
+	s.cores = clampi(_safe_int(raw.get("cores", 0)), 0, GameData.MAX_ECONOMY_VALUE)
 	s.current_biome = clampi(_safe_int(raw.get("current_biome", 0)), 0, GameData.BIOMES.size() - 1)
-	s.run_shards_earned = maxi(0, _safe_int(raw.get("run_shards_earned", 0)))
+	s.run_shards_earned = clampi(_safe_int(raw.get("run_shards_earned", 0)), 0, GameData.MAX_ECONOMY_VALUE)
 	s.block_serial = maxi(1, _safe_int(raw.get("block_serial", 1), 1))
 	s.combo = clampi(_safe_int(raw.get("combo", 0)), 0, 9999)
 	s.last_hit_time = _safe_float(raw.get("last_hit_time", -1000.0), -1000.0, -1.0e12, 1.0e12)
@@ -258,6 +325,9 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 		if _as_bool(raw_modules.get(mid, false)):
 			s.machine_modules[mid] = true
 	s.expeditions = _sanitize_expeditions(raw.get("expeditions", {}))
+	s.extractor_acc = clampf(_safe_float(raw.get("extractor_acc", 0.0), 0.0, 0.0, 1.0), 0.0, 0.999999)
+	s.drone_acc = clampf(_safe_float(raw.get("drone_acc", 0.0), 0.0, 0.0, 1.0), 0.0, 0.999999)
+	s.refinery_acc = clampf(_safe_float(raw.get("refinery_acc", 0.0), 0.0, 0.0, 1.0), 0.0, 0.999999)
 
 	var raw_unlocked = raw.get("biomes_unlocked", [])
 	if raw_unlocked is Array:
@@ -319,11 +389,18 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 
 	var raw_up: Dictionary = raw.get("upgrades", {}) if raw.get("upgrades", {}) is Dictionary else {}
 	for id in UPGRADE_KEYS:
-		s.upgrades[id] = maxi(0, _safe_int(raw_up.get(id, 0)))
+		s.upgrades[id] = clampi(_safe_int(raw_up.get(id, 0)), 0, 9999)
 
 	var raw_machines: Dictionary = raw.get("machines", {}) if raw.get("machines", {}) is Dictionary else {}
 	for id in MACHINE_KEYS:
 		s.machines[id] = clampi(_safe_int(raw_machines.get(id, 0)), 0, 9999)
+
+	# Contrats : assainis après les machines, sceaux et sanctuaires pour valider le contrat principal.
+	s.contracts = _sanitize_contracts(raw.get("contracts", {}))
+	if String(s.contracts.active) != "":
+		var active_contract := String(s.contracts.active)
+		if contract_unlock_reason(s, active_contract) != "" or contract_tier(s, active_contract) >= GameData.CONTRACT_MAX_TIERS:
+			s.contracts.active = ""
 
 	var raw_techs: Dictionary = raw.get("techs", {}) if raw.get("techs", {}) is Dictionary else {}
 	for def in GameData.TECHS:
@@ -413,8 +490,10 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 		if key == "damage_dealt":
 			s.stats[key] = _safe_float(raw_stats.get(key, 0.0), 0.0, 0.0, 1.0e18)
 		else:
-			s.stats[key] = maxi(0, _safe_int(raw_stats.get(key, 0)))
-	s.stats.ores_discovered = maxi(int(s.stats.ores_discovered), collection_count(s))
+			s.stats[key] = clampi(_safe_int(raw_stats.get(key, 0)), 0, GameData.MAX_ECONOMY_VALUE)
+	# Un compteur de Renaissances corrompu ne doit pas rendre les formules exponentielles infinies.
+	s.stats.prestiges = clampi(int(s.stats.prestiges), 0, 100000)
+	s.stats.ores_discovered = clampi(maxi(int(s.stats.ores_discovered), collection_count(s)), 0, GameData.MAX_ECONOMY_VALUE)
 
 	# Onboarding progressif : une ancienne sauvegarde déjà avancée ne rejoue pas le guide.
 	var inferred_onboarding := _infer_onboarding_step(s)
@@ -1878,9 +1957,11 @@ func _offline_fever_factor(state: Dictionary, rates: Dictionary) -> float:
 	return 1.0 + duty * (fever_multiplier(state) - 1.0)
 
 
-func offline_sps(state: Dictionary) -> float:
+func offline_shards_parts(state: Dictionary) -> Dictionary:
+	## Ventilation des éclats hors-ligne : frappes automatiques (Sentinelle + Foreuse) et
+	## production continue de l'Extracteur. Les deux parts incluent le multiplicateur hors-ligne.
 	if not automation_active(state):
-		return 0.0
+		return {"strikes": 0.0, "extractor": 0.0, "total": 0.0}
 	var idx := int(state.current_biome)
 	var depth := int(state.get("current_depth", 0))
 	var n_reward := normal_reward(state, idx, depth)
@@ -1899,20 +1980,41 @@ func offline_sps(state: Dictionary) -> float:
 	if drill_active(state):
 		auto_rate += float(rates.drill_strikes) * float(rates.drill_hit_reward) * float(GameData.DRILL_AUTO_HIT_FRACTION)
 	auto_sps = auto_rate * n_reward * sm * fever_factor
-	var passive := extractor_pps(state)
-	return (auto_sps + passive) * offline_multiplier(state)
+	var om := offline_multiplier(state)
+	var strikes := auto_sps * om
+	var extractor := extractor_pps(state) * om
+	return {"strikes": strikes, "extractor": extractor, "total": strikes + extractor}
+
+
+func offline_sps(state: Dictionary) -> float:
+	return float(offline_shards_parts(state).total)
+
+
+func offline_research_parts(state: Dictionary) -> Dictionary:
+	## Ventilation du Savoir hors-ligne : Drones (dont le bonus forfaitaire hors-ligne) et fractures.
+	var om := offline_multiplier(state)
+	var drones := drone_rps(state) * om + float(machine_level(state, "drone")) * float(GameData.DRONE_OFFLINE_FLAT)
+	var rates := _auto_break_rates(state)
+	var break_gain := float(research_break_gain(state, int(state.current_biome), int(state.get("current_depth", 0))))
+	var breaks := float(rates.breaks_s) * break_gain * om
+	return {"drones": drones, "breaks": breaks, "total": drones + breaks}
 
 
 func offline_research_s(state: Dictionary) -> float:
-	var base := drone_rps(state) * offline_multiplier(state) + float(machine_level(state, "drone")) * float(GameData.DRONE_OFFLINE_FLAT)
+	return float(offline_research_parts(state).total)
+
+
+func offline_cores_parts(state: Dictionary) -> Dictionary:
+	## Ventilation des Noyaux hors-ligne : Raffinerie et fractures (gardiens et grandes veines).
+	var om := offline_multiplier(state)
 	var rates := _auto_break_rates(state)
-	var break_gain := float(research_break_gain(state, int(state.current_biome), int(state.get("current_depth", 0))))
-	return base + float(rates.breaks_s) * break_gain * offline_multiplier(state)
+	var refinery := refinery_cps(state) * om
+	var breaks := float(rates.breaks_s) * expected_cores_per_break(state) * om
+	return {"refinery": refinery, "breaks": breaks, "total": refinery + breaks}
 
 
 func offline_cores_s(state: Dictionary) -> float:
-	var rates := _auto_break_rates(state)
-	return (refinery_cps(state) + float(rates.breaks_s) * expected_cores_per_break(state)) * offline_multiplier(state)
+	return float(offline_cores_parts(state).total)
 
 
 func etern_challenge_fever_gain_mult(state: Dictionary) -> float:
@@ -1943,42 +2045,49 @@ func fever_time_left(state: Dictionary, now: float) -> float:
 # ---------------------------------------------------------------------------
 
 func _add_shards(state: Dictionary, amount: int) -> void:
+	## Toutes les monnaies passent par les ajouts saturants : plafond MAX_ECONOMY_VALUE,
+	## aucun débordement d'entier 64 bits ni résultat négatif, même sur une valeur corrompue.
 	if amount <= 0:
 		return
-	state.shards = int(state.shards) + amount
-	state.run_shards_earned = int(state.run_shards_earned) + amount
-	state.stats.total_shards_earned = int(state.stats.total_shards_earned) + amount
-	if int(state.run_shards_earned) > int(state.stats.best_run_shards):
+	var gain := mini(amount, int(GameData.MAX_ECONOMY_VALUE))
+	state.shards = _saturating_add(int(state.shards), gain)
+	state.run_shards_earned = _saturating_add(int(state.run_shards_earned), gain)
+	state.stats.total_shards_earned = _saturating_add(int(state.stats.get("total_shards_earned", 0)), gain)
+	if int(state.run_shards_earned) > int(state.stats.get("best_run_shards", 0)):
 		state.stats.best_run_shards = int(state.run_shards_earned)
-	_eternal_challenge_add(state, "shards", amount)
+	_eternal_challenge_add(state, "shards", float(gain))
 
 
 func _add_crystals(state: Dictionary, amount: int) -> void:
 	if amount <= 0:
 		return
-	state.crystals = int(state.crystals) + amount
-	state.stats.crystals_earned = int(state.stats.crystals_earned) + amount
+	var gain := mini(amount, int(GameData.MAX_ECONOMY_VALUE))
+	state.crystals = _saturating_add(int(state.crystals), gain)
+	state.stats.crystals_earned = _saturating_add(int(state.stats.get("crystals_earned", 0)), gain)
 
 
 func _add_research(state: Dictionary, amount: int) -> void:
 	if amount <= 0:
 		return
-	state.research = int(state.get("research", 0)) + amount
-	state.stats.research_earned = int(state.stats.research_earned) + amount
+	var gain := mini(amount, int(GameData.MAX_ECONOMY_VALUE))
+	state.research = _saturating_add(int(state.get("research", 0)), gain)
+	state.stats.research_earned = _saturating_add(int(state.stats.get("research_earned", 0)), gain)
 
 
 func _add_cores(state: Dictionary, amount: int) -> void:
 	if amount <= 0:
 		return
-	state.cores = int(state.get("cores", 0)) + amount
-	state.stats.cores_earned = int(state.stats.cores_earned) + amount
+	var gain := mini(amount, int(GameData.MAX_ECONOMY_VALUE))
+	state.cores = _saturating_add(int(state.get("cores", 0)), gain)
+	state.stats.cores_earned = _saturating_add(int(state.stats.get("cores_earned", 0)), gain)
 
 
 func _add_stardust(state: Dictionary, amount: int) -> void:
 	if amount <= 0:
 		return
-	state.stardust = int(state.stardust) + amount
-	state.stats.stardust_earned = int(state.stats.stardust_earned) + amount
+	var gain := mini(amount, int(GameData.MAX_ECONOMY_VALUE))
+	state.stardust = _saturating_add(int(state.stardust), gain)
+	state.stats.stardust_earned = _saturating_add(int(state.stats.get("stardust_earned", 0)), gain)
 
 
 func collection_count(state: Dictionary) -> int:
@@ -2114,27 +2223,27 @@ func _break_block(state: Dictionary, now: float, rng: RandomNumberGenerator, eve
 		mult *= 1.0 + 0.12 * float(tech_level(state, "veines"))
 	if source == "tap":
 		mult *= 1.0 + 0.12 * float(tech_level(state, "elan"))
-	var break_shards := int(max(1.0, round(float(block.reward) * mult)))
+	var break_shards := _capped_value(max(1.0, float(block.reward) * mult), true)
 	_add_shards(state, break_shards)
 
 	var crystals_gained := 0
 	var cores_gained := 0
 	var research_gained := 0
 	if kind == "golden":
-		crystals_gained = int(max(1.0, round(1.0 * crystal_multiplier(state))))
+		crystals_gained = _capped_value(max(1.0, 1.0 * crystal_multiplier(state)), true)
 	elif kind == "boss":
-		crystals_gained = int(max(1.0, round(float(2 + b) * crystal_multiplier(state))))
+		crystals_gained = _capped_value(max(1.0, float(2 + b) * crystal_multiplier(state)), true)
 	elif kind == "ore":
-		crystals_gained = int(max(1.0, round(1.0 * crystal_multiplier(state))))
+		crystals_gained = _capped_value(max(1.0, 1.0 * crystal_multiplier(state)), true)
 	elif kind == "vein":
-		crystals_gained = int(max(1.0, round(2.0 * crystal_multiplier(state))))
+		crystals_gained = _capped_value(max(1.0, 2.0 * crystal_multiplier(state)), true)
 		cores_gained += 1 + (1 if rng.randf() < 0.5 else 0)
 	if crystals_gained > 0:
 		_add_crystals(state, crystals_gained)
 
 	# Savoir gagné à chaque fracture.
-	var r_gain := int(round(float(research_break_gain(state, b, d)) * (1.0 + float(ev.get("research_add", 0.0)))))
-	_add_research(state, maxi(1, r_gain))
+	var r_gain := _capped_value(max(1.0, float(research_break_gain(state, b, d)) * (1.0 + float(ev.get("research_add", 0.0)))), true)
+	_add_research(state, r_gain)
 	research_gained += maxi(1, r_gain)
 
 	state.stats.blocks_broken = int(state.stats.blocks_broken) + 1
@@ -2149,6 +2258,17 @@ func _break_block(state: Dictionary, now: float, rng: RandomNumberGenerator, eve
 		_eternal_challenge_add(state, "bosses", 1)
 	if int(d) >= 1:
 		_eternal_challenge_add(state, "depth_blocks", 1)
+	# Contrats d'exploitation : progression propre au contrat, conservée quand on change de contrat principal.
+	if kind == "vein":
+		_contract_add(state, "veines")
+	if kind == "boss":
+		_contract_add(state, "gardien")
+	if int(d) >= 1:
+		_contract_add(state, "profondeur")
+	if b >= 5:
+		_contract_add(state, "faille")
+	if kind in ["golden", "ore", "vein"] and machine_level(state, "conveyor") > 0 and machine_mode(state, "conveyor") == "tri":
+		_contract_add(state, "tri")
 
 	# Découvertes du codex.
 	var ore_id := String(block.get("ore_id", ""))
@@ -2242,7 +2362,7 @@ func _break_block(state: Dictionary, now: float, rng: RandomNumberGenerator, eve
 	cores_gained += int(ev.get("core_per_break", 0))
 	if cores_gained > 0:
 		var c_mult := 1.0 + float(ev.get("core_add", 0.0))
-		cores_gained = maxi(1, int(round(float(cores_gained) * c_mult)))
+		cores_gained = _capped_value(max(1.0, float(cores_gained) * c_mult), true)
 		_add_cores(state, cores_gained)
 
 	events["duplicate_relic"] = bool(events.get("duplicate_relic", false))
@@ -2398,7 +2518,7 @@ func tap(state: Dictionary, now: float, rng: RandomNumberGenerator = null) -> Di
 	var fm := fever_multiplier(state) if active_fever else 1.0
 	var special := 1.0 + 0.12 * float(tech_level(state, "veines")) if String(block.kind) in ["golden", "ore", "vein"] else 1.0
 	var active_bonus := 1.0 + 0.12 * float(tech_level(state, "elan"))
-	var hit_shards := int(max(1.0, round(float(block.reward) * GameData.HIT_SHARD_FRACTION * shards_multiplier(state) * combo_mult * fm * (1.0 + float(ev.get("shard_add", 0.0))) * special * active_bonus)))
+	var hit_shards := _capped_value(max(1.0, float(block.reward) * GameData.HIT_SHARD_FRACTION * shards_multiplier(state) * combo_mult * fm * (1.0 + float(ev.get("shard_add", 0.0))) * special * active_bonus), true)
 	_add_shards(state, hit_shards)
 	events["hit_shards"] = hit_shards
 	events["shards_gained"] = hit_shards
@@ -2429,9 +2549,42 @@ func _tick_boss_regen(state: Dictionary, now: float, delta: float) -> void:
 	block["hp"] = minf(max_hp, float(block.hp) + max_hp * 0.02 * delta)
 
 
+func _accumulate_passive(state: Dictionary, acc_key: String, rate: float, delta: float) -> int:
+	## Convertit un taux continu en unités entières avec report fractionnaire sauvegardé.
+	if rate <= 0.0 or delta <= 0.0:
+		return 0
+	var max_val := float(GameData.MAX_ECONOMY_VALUE)
+	var acc := _safe_float(state.get(acc_key, 0.0), 0.0, 0.0, 0.999999) + rate * delta
+	if not is_finite(acc) or acc >= max_val:
+		state[acc_key] = 0.0
+		return int(GameData.MAX_ECONOMY_VALUE)
+	var gain := int(floor(acc))
+	state[acc_key] = clampf(acc - float(gain), 0.0, 0.999999)
+	return gain
+
+
+func _tick_passive_production(state: Dictionary, delta: float) -> void:
+	## Production continue des machines (Extracteur, Drones, Raffinerie) créditée en session active.
+	## Le report fractionnaire (acc) évite toute perte d'arrondi et rend le total identique au
+	## calcul hors-ligne à multiplicateur égal. Les événements ne s'appliquent pas à cette part,
+	## comme dans le modèle hors-ligne qui raisonne en espérance.
+	if delta <= 0.0:
+		return
+	var eff := minf(delta, 30.0)
+	var shard_gain := _accumulate_passive(state, "extractor_acc", extractor_pps(state), eff)
+	if shard_gain > 0:
+		_add_shards(state, shard_gain)
+	var research_gain := _accumulate_passive(state, "drone_acc", drone_rps(state), eff)
+	if research_gain > 0:
+		_add_research(state, research_gain)
+	var core_gain := _accumulate_passive(state, "refinery_acc", refinery_cps(state), eff)
+	if core_gain > 0:
+		_add_cores(state, core_gain)
+
+
 func tick_auto(state: Dictionary, now: float, rng: RandomNumberGenerator, delta: float) -> Array:
-	## Avance les frappes automatiques (Sentinelle, Foreuse), la régénération des gardiens
-	## et les minuteries. Retourne les événements produits.
+	## Avance les frappes automatiques (Sentinelle, Foreuse), la production continue de
+	## l'empire, la régénération des gardiens et les minuteries. Retourne les événements produits.
 	state["last_now"] = now
 	if float(state.fever_end) > 0.0 and now >= float(state.fever_end):
 		state.fever_end = 0.0
@@ -2443,6 +2596,7 @@ func tick_auto(state: Dictionary, now: float, rng: RandomNumberGenerator, delta:
 		state.auto_timer = 0.0
 		state.drill_timer = 0.0
 		return events
+	_tick_passive_production(state, delta)
 	if rng == null:
 		rng = RandomNumberGenerator.new()
 		rng.randomize()
@@ -2500,7 +2654,7 @@ func _auto_strike(state: Dictionary, now: float, rng: RandomNumberGenerator, sou
 	var fm := fever_multiplier(state) if active_fever else 1.0
 	var frac := float(GameData.DRILL_AUTO_HIT_FRACTION) if is_drill else float(GameData.SENTINEL_AUTO_HIT_FRACTION)
 	var special := 1.0 + 0.12 * float(tech_level(state, "veines")) if String(block.kind) in ["golden", "ore", "vein"] else 1.0
-	var hit_shards := int(max(1.0, round(float(block.reward) * frac * shards_multiplier(state) * fm * (1.0 + float(ev.get("shard_add", 0.0))) * special)))
+	var hit_shards := _capped_value(max(1.0, float(block.reward) * frac * shards_multiplier(state) * fm * (1.0 + float(ev.get("shard_add", 0.0))) * special), true)
 	_add_shards(state, hit_shards)
 	events["hit_shards"] = hit_shards
 	events["shards_gained"] = hit_shards
@@ -2525,7 +2679,7 @@ func get_upgrade_cost(state: Dictionary, id: String) -> int:
 	if def.is_empty():
 		return -1
 	var lvl := upgrade_level(state, id)
-	return int(ceil(float(def.base_cost) * pow(float(def.growth), float(lvl))))
+	return _capped_value(float(def.base_cost) * pow(float(def.growth), float(lvl)))
 
 
 func buy_upgrade(state: Dictionary, id: String) -> bool:
@@ -2601,9 +2755,12 @@ func tech_cost_info(state: Dictionary, id: String) -> Dictionary:
 	var lvl := tech_level(state, id)
 	if lvl >= int(def.max_level):
 		return {"research": -1, "cores": -1, "maxed": true}
+	var research_raw := float(def.cost_base) * float(GameData.TECH_COST_SCALE) * pow(float(def.growth), float(lvl))
+	var base_cores := int(def.get("cores", 0))
+	var cores_raw := float(base_cores) * float(1 + lvl) * float(int(GameData.TECH_CORE_SCALE))
 	return {
-		"research": int(ceil(float(def.cost_base) * float(GameData.TECH_COST_SCALE) * pow(float(def.growth), float(lvl)))),
-		"cores": int(def.get("cores", 0)) * (1 + lvl) * int(GameData.TECH_CORE_SCALE), "maxed": false
+		"research": _capped_value(research_raw),
+		"cores": _capped_value(cores_raw, true) if base_cores > 0 else 0, "maxed": false
 	}
 
 
@@ -2984,10 +3141,12 @@ func prestige(state: Dictionary) -> int:
 	state.fever_end = 0.0
 	state.auto_timer = 0.0
 	state.drill_timer = 0.0
+	state.extractor_acc = 0.0
+	state.drone_acc = 0.0
+	state.refinery_acc = 0.0
 	state.active_event = {}
-	state.stardust = int(state.stardust) + reward
+	_add_stardust(state, reward)
 	state.stats.prestiges = int(state.stats.prestiges) + 1
-	state.stats.stardust_earned = int(state.stats.stardust_earned) + reward
 	state.block = _make_block(0, "normal", int(state.block_serial), 0, false, state)
 	state.block_serial = int(state.block_serial) + 1
 	return reward
@@ -3002,19 +3161,27 @@ func apply_offline(state: Dictionary, now: float, max_seconds: int = -1) -> Dict
 	var elapsed := int(maxf(0.0, now - last))
 	state.last_seen = now
 	var cap := offline_cap_seconds(state) if max_seconds < 0 else max_seconds
+	var empty_breakdown := {
+		"shards_strikes": 0, "shards_extractor": 0, "research_drones": 0, "research_breaks": 0,
+		"cores_refinery": 0, "cores_breaks": 0,
+	}
 	var empty := {
 		"seconds": 0, "raw_seconds": elapsed, "shards": 0, "research": 0, "cores": 0,
-		"rate": 0.0, "research_rate": 0.0, "core_rate": 0.0, "cap_seconds": cap
+		"rate": 0.0, "research_rate": 0.0, "core_rate": 0.0, "cap_seconds": cap,
+		"breakdown": empty_breakdown,
 	}
 	if elapsed < 60 or not automation_active(state):
 		return empty
 	var capped := mini(elapsed, cap)
-	var rate := offline_sps(state)
-	var r_rate := offline_research_s(state)
-	var c_rate := offline_cores_s(state)
-	var gain := int(floor(rate * float(capped)))
-	var r_gain := int(floor(r_rate * float(capped)))
-	var c_gain := int(floor(c_rate * float(capped)))
+	var shard_parts := offline_shards_parts(state)
+	var research_parts := offline_research_parts(state)
+	var core_parts := offline_cores_parts(state)
+	var rate := float(shard_parts.total)
+	var r_rate := float(research_parts.total)
+	var c_rate := float(core_parts.total)
+	var gain := _capped_gain(rate, float(capped))
+	var r_gain := _capped_gain(r_rate, float(capped))
+	var c_gain := _capped_gain(c_rate, float(capped))
 	if gain < 1 and r_gain < 1 and c_gain < 1:
 		empty["rate"] = rate
 		empty["research_rate"] = r_rate
@@ -3023,9 +3190,19 @@ func apply_offline(state: Dictionary, now: float, max_seconds: int = -1) -> Dict
 	_add_shards(state, gain)
 	_add_research(state, r_gain)
 	_add_cores(state, c_gain)
+	# Ventilation lisible : la part continue est plafonnée, le reste revient aux frappes et fractures.
+	var extractor_gain := _capped_gain(float(shard_parts.extractor), float(capped))
+	var drones_gain := _capped_gain(float(research_parts.drones), float(capped))
+	var refinery_gain := _capped_gain(float(core_parts.refinery), float(capped))
+	var breakdown := {
+		"shards_strikes": maxi(0, gain - extractor_gain), "shards_extractor": extractor_gain,
+		"research_drones": drones_gain, "research_breaks": maxi(0, r_gain - drones_gain),
+		"cores_refinery": refinery_gain, "cores_breaks": maxi(0, c_gain - refinery_gain),
+	}
 	return {
 		"seconds": capped, "raw_seconds": elapsed, "shards": gain, "research": r_gain, "cores": c_gain,
-		"rate": rate, "research_rate": r_rate, "core_rate": c_rate, "cap_seconds": cap
+		"rate": rate, "research_rate": r_rate, "core_rate": c_rate, "cap_seconds": cap,
+		"breakdown": breakdown,
 	}
 
 
@@ -3064,7 +3241,7 @@ func quest_progress(state: Dictionary, index: int) -> int:
 
 
 func quest_shard_reward(state: Dictionary) -> int:
-	return maxi(300, int(round(normal_reward(state) * 36.0)))
+	return _capped_value(maxf(300.0, normal_reward(state) * 36.0), true)
 
 
 func is_quest_claimable(state: Dictionary, index: int) -> bool:
@@ -3112,7 +3289,7 @@ func blessing_preview(state: Dictionary, today: String, yesterday: String) -> Di
 		"claimable": claimable,
 		"streak": streak,
 		"cycle_day": cycle + 1,
-		"shards": int(maxf(float(base_shards), round(float(base_shards) * scale))),
+		"shards": _capped_value(maxf(float(base_shards), float(base_shards) * scale), true),
 		"crystals": int(GameData.BLESSING_CRYSTALS[cycle])
 	}
 
@@ -3511,11 +3688,11 @@ func recipe_output_info(state: Dictionary, id: String) -> Dictionary:
 	var amount := 1
 	match out:
 		"shards":
-			amount = maxi(1, int(round(normal_reward(state) * 12.0 * shards_multiplier(state) * ym)))
+			amount = _capped_value(maxf(1.0, normal_reward(state) * 12.0 * shards_multiplier(state) * ym), true)
 		"research":
 			var b := int(state.current_biome)
 			var d := int(state.get("current_depth", 0))
-			amount = maxi(1, int(round(float(research_break_gain(state, b, d)) * 18.0 * ym)))
+			amount = _capped_value(maxf(1.0, float(research_break_gain(state, b, d)) * 18.0 * ym), true)
 		"crystal":
 			amount = maxi(1, int(round(2.0 * ym)))
 		"module":
@@ -3552,10 +3729,11 @@ func refine(state: Dictionary, id: String) -> Dictionary:
 		"crystal":
 			_add_crystals(state, amount)
 		"module":
-			state.module_kits = int(state.get("module_kits", 0)) + amount
+			state.module_kits = mini(9999, _saturating_add(int(state.get("module_kits", 0)), amount))
 		"stardust":
 			_add_stardust(state, amount)
-	state.stats.ores_refined = int(state.stats.get("ores_refined", 0)) + 1
+	state.stats.ores_refined = _saturating_add(int(state.stats.get("ores_refined", 0)), 1)
+	_contract_add(state, "atelier")
 	return {"ok": true, "out": String(info.out), "amount": amount}
 
 
@@ -3897,13 +4075,15 @@ func _expedition_clear_room(state: Dictionary) -> Dictionary:
 		_add_cores(state, cores)
 		_add_crystals(state, crystals)
 		_add_stardust(state, stardust)
-		state.module_kits = int(state.get("module_kits", 0)) + kits
+		state.module_kits = mini(9999, _saturating_add(int(state.get("module_kits", 0)), kits))
 		var granted := _grant_ore_category(state, "rare", 2)
 		loot = {"research": research, "cores": cores, "crystals": crystals, "stardust": stardust, "module_kits": kits, "ores": granted}
 		exp_state.wins = int(exp_state.get("wins", 0)) + 1
 		exp_state.active = {}
-		state.stats.expeditions_completed = int(state.stats.get("expeditions_completed", 0)) + 1
+		state.stats.expeditions_completed = _saturating_add(int(state.stats.get("expeditions_completed", 0)), 1)
 		_eternal_challenge_add(state, "expeditions", 1)
+		if diff_idx >= 1:
+			_contract_add(state, "expedition")
 		return {"completed": true, "index": idx, "total": total, "kind": kind, "loot": loot}
 	var r_gain := maxi(1, int(round((2.0 + float(diff_idx)) * scale)))
 	var c_gain := 0
@@ -4008,6 +4188,191 @@ func expedition_abandon(state: Dictionary) -> bool:
 	return true
 
 
+# ---------------------------------------------------------------------------
+# V4 — Contrats d'exploitation
+# ---------------------------------------------------------------------------
+
+func contracts_unlocked(state: Dictionary) -> bool:
+	## Les contrats s'ouvrent avec la première installation de l'Empire.
+	return machines_total(state) >= 1
+
+
+func _contract_state(state: Dictionary) -> Dictionary:
+	var c = state.get("contracts", null)
+	if not (c is Dictionary):
+		c = {"active": "", "progress": {}, "tiers": {}}
+		state["contracts"] = c
+	if not (c.get("progress", null) is Dictionary):
+		c["progress"] = {}
+	if not (c.get("tiers", null) is Dictionary):
+		c["tiers"] = {}
+	return c
+
+
+func contract_tier(state: Dictionary, id: String) -> int:
+	var c = state.get("contracts", {})
+	var tiers = c.get("tiers", {}) if c is Dictionary else {}
+	return clampi(_safe_int(tiers.get(id, 0)) if tiers is Dictionary else 0, 0, GameData.CONTRACT_MAX_TIERS)
+
+
+func contract_progress_raw(state: Dictionary, id: String) -> int:
+	var c = state.get("contracts", {})
+	var prog = c.get("progress", {}) if c is Dictionary else {}
+	return clampi(_safe_int(prog.get(id, 0)) if prog is Dictionary else 0, 0, GameData.MAX_ECONOMY_VALUE)
+
+
+func contract_unlock_reason(state: Dictionary, id: String) -> String:
+	var def := GameData.contract(id)
+	if def.is_empty():
+		return "Contrat inconnu."
+	if machines_total(state) < 1:
+		return "Construis une installation dans l'Empire."
+	match String(def.get("unlock", "")):
+		"conveyor":
+			if machine_level(state, "conveyor") <= 0:
+				return "Possède le Convoyeur orbital."
+		"faille":
+			if not expeditions_unlocked(state):
+				return "Découvre la Faille Primordiale."
+		"expeditions":
+			if not expeditions_unlocked(state):
+				return "Découvre la Faille Primordiale."
+	return ""
+
+
+func contract_target(def: Dictionary, tier: int) -> int:
+	var growth := float(def.get("growth", GameData.CONTRACT_TARGET_GROWTH))
+	return _capped_value(float(def.target) * pow(growth, float(clampi(tier, 0, GameData.CONTRACT_MAX_TIERS - 1))))
+
+
+func contract_reward_info(state: Dictionary, id: String) -> Dictionary:
+	var def := GameData.contract(id)
+	if def.is_empty() or contract_tier(state, id) >= GameData.CONTRACT_MAX_TIERS:
+		return {}
+	var tier := contract_tier(state, id)
+	var scale := pow(float(GameData.CONTRACT_REWARD_GROWTH), float(tier))
+	var base: Dictionary = def.get("reward", {})
+	var out := {"research": 0, "cores": 0, "crystals": 0, "stardust": 0, "module_kits": 0, "ores": {}}
+	if int(base.get("research", 0)) > 0:
+		out.research = _capped_value(float(base.research) * scale)
+	if int(base.get("cores", 0)) > 0:
+		out.cores = _capped_value(float(base.cores) * scale, true)
+	if int(base.get("crystals", 0)) > 0:
+		out.crystals = _capped_value(float(base.crystals) * scale, true)
+	if int(base.get("stardust", 0)) > 0:
+		out.stardust = _capped_value(float(base.stardust) * pow(float(GameData.CONTRACT_STARDUST_GROWTH), float(tier)), true)
+	var every := int(def.get("module_every", 0))
+	if every > 0 and (tier + 1) % every == 0:
+		out.module_kits = int(GameData.CONTRACT_MODULE_KIT_MAX_PER_TIER)
+	var base_ores: Dictionary = base.get("ores", {})
+	var ore_scale := pow(float(GameData.CONTRACT_ORE_GROWTH), float(tier))
+	var ores := {}
+	for cat in base_ores.keys():
+		var cid := String(cat)
+		if not (cid in ["commun", "rare", "energetique", "industriel", "primordial", "exceptionnel"]):
+			continue
+		var has_any := false
+		for o in GameData.ORES:
+			if GameData.ore_category(o) == cid:
+				has_any = true
+				break
+		if has_any:
+			var ore_qty := maxi(1, int(ceil(float(base_ores[cat]) * ore_scale - 0.0001)))
+			out.ores[cid] = clampi(ore_qty, 1, 30)
+	return out
+
+
+func contract_info(state: Dictionary, id: String) -> Dictionary:
+	var def := GameData.contract(id)
+	if def.is_empty():
+		return {}
+	var tier := contract_tier(state, id)
+	var lock := contract_unlock_reason(state, id)
+	var unlocked := lock == ""
+	var maxed := unlocked and tier >= GameData.CONTRACT_MAX_TIERS
+	var target := contract_target(def, tier) if not maxed else 0
+	var raw := contract_progress_raw(state, id)
+	var progress := mini(raw, target) if not maxed else 0
+	var reward := contract_reward_info(state, id) if not maxed else {}
+	var active := String(_contract_state(state).get("active", "")) == id
+	var desc := String(def.get("desc", "")) % GameData.format_number(target) if not maxed else "Toutes les étapes de ce contrat sont terminées."
+	return {
+		"id": id, "name": String(def.name), "desc": desc, "icon": String(def.icon), "color": String(def.color),
+		"tier": tier, "max_tier": GameData.CONTRACT_MAX_TIERS, "maxed": maxed, "unlocked": unlocked, "lock_reason": lock,
+		"target": target, "progress": progress, "ratio": clampf(float(progress) / float(maxi(1, target)), 0.0, 1.0) if not maxed else 1.0,
+		"claimable": unlocked and not maxed and raw >= target, "active": active, "reward": reward,
+		"research": int(reward.get("research", 0)), "cores": int(reward.get("cores", 0)), "crystals": int(reward.get("crystals", 0)),
+		"stardust": int(reward.get("stardust", 0)), "module_kits": int(reward.get("module_kits", 0)), "ores": reward.get("ores", {}),
+	}
+
+
+func set_active_contract(state: Dictionary, id: String) -> bool:
+	if GameData.contract(id).is_empty() or contract_unlock_reason(state, id) != "":
+		return false
+	var c := _contract_state(state)
+	if String(c.get("active", "")) == id:
+		return false
+	c["active"] = id
+	state["contracts"] = c
+	return true
+
+
+func _contract_add(state: Dictionary, id: String, qty: int = 1) -> void:
+	## Seul le contrat principal progresse : choisir un contrat est un vrai arbitrage.
+	## La progression de chaque contrat est conservée quand on change de contrat principal.
+	if qty <= 0:
+		return
+	var def := GameData.contract(id)
+	if def.is_empty() or contract_unlock_reason(state, id) != "":
+		return
+	if contract_tier(state, id) >= GameData.CONTRACT_MAX_TIERS:
+		return
+	var c := _contract_state(state)
+	if String(c.get("active", "")) != id:
+		return
+	var prog: Dictionary = c.progress
+	prog[id] = _saturating_add(_safe_int(prog.get(id, 0)), qty)
+	c["progress"] = prog
+	state["contracts"] = c
+
+
+func can_claim_any_contract(state: Dictionary) -> bool:
+	for def in GameData.CONTRACTS:
+		if bool(contract_info(state, String(def.id)).get("claimable", false)):
+			return true
+	return false
+
+
+func claim_contract(state: Dictionary, id: String) -> Dictionary:
+	var info := contract_info(state, id)
+	if not bool(info.get("claimable", false)):
+		return {"ok": false}
+	var reward: Dictionary = info.reward
+	_add_research(state, int(reward.get("research", 0)))
+	_add_cores(state, int(reward.get("cores", 0)))
+	_add_crystals(state, int(reward.get("crystals", 0)))
+	_add_stardust(state, int(reward.get("stardust", 0)))
+	var kits := int(reward.get("module_kits", 0))
+	if kits > 0:
+		state.module_kits = mini(9999, _saturating_add(int(state.get("module_kits", 0)), kits))
+	var granted := {}
+	var ores: Dictionary = reward.get("ores", {})
+	for cat in ores.keys():
+		var g := _grant_ore_category(state, String(cat), int(ores[cat]))
+		for oid in g.keys():
+			granted[oid] = int(granted.get(oid, 0)) + int(g[oid])
+	var c := _contract_state(state)
+	var prog: Dictionary = c.progress
+	prog[id] = maxi(0, int(contract_progress_raw(state, id)) - int(info.target))
+	c["progress"] = prog
+	var tiers: Dictionary = c.tiers
+	tiers[id] = mini(GameData.CONTRACT_MAX_TIERS, int(info.tier) + 1)
+	c["tiers"] = tiers
+	state["contracts"] = c
+	state.stats.contracts_claimed = _saturating_add(int(state.stats.get("contracts_claimed", 0)), 1)
+	return {"ok": true, "id": id, "tier": int(info.tier), "reward": reward, "ores": granted}
+
+
 func recommended_action(state: Dictionary) -> String:
 	## Prochaine étape utile, affichée dans le tableau de bord.
 	var active := expedition_active(state)
@@ -4019,6 +4384,15 @@ func recommended_action(state: Dictionary) -> String:
 		return "Un défi éternel est prêt à être réclamé dans l'onglet Défis."
 	if can_claim_any_mastery(state):
 		return "Un palier de maîtrise de sanctuaire est prêt à être réclamé."
+	if can_claim_any_contract(state):
+		return "Un contrat d'exploitation est prêt à être réclamé dans l'onglet Défis."
+	if contracts_unlocked(state):
+		var active_id := String(_contract_state(state).get("active", ""))
+		var active_ok := active_id != "" and contract_unlock_reason(state, active_id) == "" and contract_tier(state, active_id) < GameData.CONTRACT_MAX_TIERS
+		if not active_ok:
+			for def in GameData.CONTRACTS:
+				if contract_unlock_reason(state, String(def.id)) == "" and contract_tier(state, String(def.id)) < GameData.CONTRACT_MAX_TIERS:
+					return "Choisis un contrat principal dans l'onglet Défis."
 	if can_unlock_any_biome(state):
 		return "Un nouveau sanctuaire est accessible sur la carte."
 	if can_buy_any_upgrade(state):
