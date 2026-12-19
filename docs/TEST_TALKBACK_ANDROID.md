@@ -123,7 +123,7 @@ adb exec-out screencap -p > talkshot.png
 
 | ID | Action | Attendu | OK/KO |
 |----|--------|---------|-------|
-| M1 | Ouvrir Options (bouton « Réglages ») puis balayer | Seul le contenu de la modale est parcouru : « RÉGLAGES », « Options », « Fermer », « Effets sonores », sa description, « Effets sonores: Activé, bouton », « Musique »…, « Vibrations »…, « Comment jouer » et ses puces, « Réinitialiser la partie, bouton », pied de page. Aucun élément du HUD ni des onglets. Le focus clavier démarre sur « Fermer » (le focus TalkBack à l'ouverture est à confirmer sur l'appareil) | |
+| M1 | Ouvrir Options (bouton « Réglages ») puis balayer | Seul le contenu de la modale est parcouru : « RÉGLAGES », « Options », « Fermer », « Effets sonores », sa description, « Effets sonores: Activé, bouton », « Musique »…, « Vibrations »…, « Guide de démarrage » (statut et 5 étapes avec Validée / En cours / À venir), « Reprendre le guide, bouton » si le guide a été passé, « Réinitialiser la partie, bouton », pied de page. Aucun élément du HUD ni des onglets. Le focus clavier démarre sur « Fermer » (le focus TalkBack à l'ouverture est à confirmer sur l'appareil) | |
 | M2 | Double-taper sur « Effets sonores: Activé » | Devient « Effets sonores: Désactivé » ; le son se coupe ; le focus reste sur ce bouton (même après reconstruction de la modale) | |
 | M3 | Double-taper sur « Réinitialiser la partie » | Ouvre la confirmation : seuls « RÉINITIALISATION », « Tout effacer ? », « Fermer », le texte d'avertissement, « Annuler » et « Tout effacer » sont parcourus | |
 | M4 | Taper sur « Annuler » ou « Fermer » de la confirmation | Ferme la modale ; le HUD, les panneaux et les onglets redeviennent parcourables ; le focus revient sur l'onglet actif | |
@@ -157,8 +157,8 @@ Joindre : `talkback_logcat.txt` et les captures `talkshot-*.png` des écrans en 
 ## 9. Ce qui a déjà été vérifié sur le poste (sans téléphone)
 
 - Tests exécutés avec **Godot 4.8** (`4.8.stable.official.6b1d9928d`) :
-  - `scripts/tests/test_logic.gd` : **621 réussis, 0 échoué** (règles, profondeurs, empire, techs, sceaux, Éternité et défis de rendement, puits de poussière stellaire, Renaissance assistée, codex, événements, chroniques, migration v1/v2 → v3, identités des sanctuaires, atelier, modes/modules, doctrines, spécialisations éternelles, expéditions, maîtrise par biome, défis éternels à modificateurs, sauvegarde, sauvegarde hostile) ;
-  - `scripts/tests/test_ui.tscn` : **305 réussis, 0 échoué**, dont les vérifications TalkBack ajoutées, la Renaissance assistée et les écrans V3 (atelier, doctrines, spécialisations, modes et modules, expéditions, maîtrise par biome, défis éternels, recommandation contextuelle du HUD, point faible)
+  - `scripts/tests/test_logic.gd` : **642 réussis, 0 échoué** (règles, onboarding progressif et migration, profondeurs, empire, techs, sceaux, Éternité et défis de rendement, puits de poussière stellaire, Renaissance assistée, codex, événements, chroniques, migration v1/v2 → v3, identités des sanctuaires, atelier, modes/modules, doctrines, spécialisations éternelles, expéditions, maîtrise par biome, défis éternels à modificateurs, sauvegarde, sauvegarde hostile) ;
+  - `scripts/tests/test_ui.tscn` : **341 réussis, 0 échoué**, dont les vérifications TalkBack ajoutées, l'onboarding progressif (carte HUD, CTA, Passer/Reprendre, guide dynamique des Réglages), la Renaissance assistée et les écrans V3 (atelier, doctrines, spécialisations, modes et modules, expéditions, maîtrise par biome, défis éternels, recommandation contextuelle du HUD, point faible)
     (ordre de l'arbre HUD → panneaux → onglets → modales → toasts, `z_index` d'origine, `a11y_hidden` de l'arrière-plan
     pendant/après une modale, noms des interrupteurs, noms accessibles des boutons visibles de chaque onglet), les
     4 vérifications du fond hors onglet Mine (calques animés masqués, voile de bas conservé, temps du shader figé,

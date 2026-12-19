@@ -5,6 +5,11 @@ const HUD_H := UiKit.HUD_HEIGHT
 const NAV_H := UiKit.NAV_HEIGHT
 ## Bande réservée sous la modale pour laisser la place au toast sans le recouvrir.
 const TOAST_STRIP_H := 96.0
+const ONBOARDING_CARD_H := 164.0
+const ONBOARDING_TOP_GAP := 8.0
+const ONBOARDING_BOTTOM_GAP := 4.0
+## Seuil dérivé du layout Mine (combo + Sentinelle + marge basse) : en dessous, la carte se replie.
+const ONBOARDING_MIN_MINE_H := 922.0
 const A11Y_GROUP = preload("res://scripts/ui/a11y_group.gd")
 const TABS := [
 	{"id": "mine", "label": "Mine", "icon": "pickaxe"},
@@ -43,6 +48,12 @@ var _assisted_prompted := false
 var _biome_name_label: Label
 var _ritual_name_label: Label
 var _recommend_label: Label
+var _onboarding_card: PanelContainer
+var _onboarding_cta_btn: Button
+var _onboarding_skip_btn: Button
+var _onboarding_active := false
+var _onboarding_shown_step := -1
+var _onboarding_notified_step := -1
 var _ritual_badge: PanelContainer
 var _biome_badge: PanelContainer
 var _biome_btn: Button
@@ -196,7 +207,13 @@ func _apply_safe_layout(insets: Dictionary) -> void:
 	_safe_top = maxf(0.0, float(insets.get("top", 0.0)))
 	_safe_right = maxf(0.0, float(insets.get("right", 0.0)))
 	_safe_bottom = maxf(0.0, float(insets.get("bottom", 0.0)))
-	_hud_height = HUD_H + _safe_top
+	var onboarding_extra_full := ONBOARDING_CARD_H + ONBOARDING_TOP_GAP + ONBOARDING_BOTTOM_GAP
+	var available_with_card := 100000.0
+	if size.y > 0.0:
+		available_with_card = size.y - (_safe_top + HUD_H + onboarding_extra_full) - (_safe_bottom + NAV_H)
+	var show_onboarding := _onboarding_active and available_with_card >= ONBOARDING_MIN_MINE_H
+	var onboarding_extra := onboarding_extra_full if show_onboarding else 0.0
+	_hud_height = HUD_H + _safe_top + onboarding_extra
 	_nav_height = NAV_H + _safe_bottom
 	if panels_root != null:
 		panels_root.offset_left = _safe_left
@@ -211,6 +228,13 @@ func _apply_safe_layout(insets: Dictionary) -> void:
 		_hud_margin.add_theme_constant_override("margin_left", 26 + int(round(_safe_left)))
 		_hud_margin.add_theme_constant_override("margin_right", 26 + int(round(_safe_right)))
 		_hud_margin.add_theme_constant_override("margin_top", int(round(20.0 + _safe_top)))
+	if _onboarding_card != null:
+		_onboarding_card.visible = show_onboarding
+		var card_top := HUD_H + _safe_top + ONBOARDING_TOP_GAP
+		_onboarding_card.offset_left = 26.0 + _safe_left
+		_onboarding_card.offset_right = -26.0 - _safe_right
+		_onboarding_card.offset_top = card_top
+		_onboarding_card.offset_bottom = card_top + ONBOARDING_CARD_H
 	if nav_bar != null:
 		nav_bar.offset_top = -_nav_height
 		nav_bar.offset_bottom = 0.0
@@ -470,6 +494,7 @@ func _build_hud() -> void:
 	rec_panel.set_meta("a11y_live", true)
 	v.add_child(rec_panel)
 	_recommend_label = rec_margin
+	_build_onboarding_card()
 
 
 # ---------------------------------------------------------------------------
@@ -556,6 +581,151 @@ func _on_tab_pressed(tab_id: String) -> void:
 		return
 	Sfx.play("ui")
 	show_tab(tab_id)
+
+
+func _build_onboarding_card() -> void:
+	var card := UiKit.make_panel(UiKit.box(Color(0.045, 0.078, 0.16, 0.97), 28, Color(UiKit.COL_GOLD, 0.55), 2, 18, 10, true, 14), Vector2(0, ONBOARDING_CARD_H))
+	card.anchor_left = 0.0
+	card.anchor_right = 1.0
+	card.anchor_top = 0.0
+	card.anchor_bottom = 0.0
+	card.offset_left = 26.0
+	card.offset_right = -26.0
+	card.offset_top = HUD_H + ONBOARDING_TOP_GAP
+	card.offset_bottom = HUD_H + ONBOARDING_TOP_GAP + ONBOARDING_CARD_H
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.set_meta("a11y_live", true)
+	card.visible = false
+	hud.add_child(card)
+	_onboarding_card = card
+
+
+func _rebuild_onboarding_content(step: int) -> void:
+	if _onboarding_card == null:
+		return
+	var logic = Game.logic
+	var total: int = logic.onboarding_total()
+	if step < 0 or step >= total:
+		return
+	UiKit.clear_children(_onboarding_card)
+	var def: Dictionary = GameData.ONBOARDING_STEPS[step]
+	var col := Color(String(def.color))
+	var row := UiKit.make_row(14)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_onboarding_card.add_child(row)
+	var badge := UiKit.make_badge(String(def.icon), col, 76.0)
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(badge)
+	var mid := UiKit.make_col(4)
+	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(mid)
+	var head := UiKit.make_row(10)
+	mid.add_child(head)
+	var eyebrow := UiKit.make_label("ÉTAPE %d SUR %d" % [step + 1, total], 24, col.lightened(0.22), "bold")
+	eyebrow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(eyebrow)
+	var pips := UiKit.make_row(6)
+	pips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	for i in total:
+		var pip := PanelContainer.new()
+		pip.custom_minimum_size = Vector2(22.0, 10.0)
+		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var pip_col := col if i == step else (UiKit.COL_GREEN if i < step else Color(1, 1, 1, 0.14))
+		pip.add_theme_stylebox_override("panel", UiKit.box(pip_col, 5, Color(0, 0, 0, 0), 0, 0, 0))
+		pips.add_child(pip)
+	head.add_child(pips)
+	var title := UiKit.make_label(String(def.title), 34, UiKit.COL_TEXT, "bold")
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid.add_child(title)
+	var desc := UiKit.make_label(String(def.desc), 26, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true)
+	mid.add_child(desc)
+	var skip := UiKit.make_button("Passer", "ghost", 132.0, 26, UiKit.TOUCH_MIN)
+	skip.accessibility_name = "Passer le guide de démarrage"
+	skip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	skip.pressed.connect(_on_onboarding_skip)
+	row.add_child(skip)
+	var cta := UiKit.make_button(String(def.cta), "primary", 250.0, 26, UiKit.TOUCH_MIN)
+	cta.accessibility_name = String(def.cta_a11y)
+	cta.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	cta.pressed.connect(_on_onboarding_cta)
+	row.add_child(cta)
+	_onboarding_cta_btn = cta
+	_onboarding_skip_btn = skip
+
+
+func _refresh_onboarding() -> void:
+	if _onboarding_card == null or Game.state.is_empty():
+		return
+	var logic = Game.logic
+	var st: Dictionary = Game.state
+	var active: bool = logic.onboarding_active(st)
+	var step: int = logic.onboarding_step_index(st)
+	var total: int = logic.onboarding_total()
+	if active != _onboarding_active:
+		_onboarding_active = active
+		_onboarding_card.visible = active
+		_apply_safe_layout(_compute_safe_insets())
+	if _onboarding_notified_step < 0:
+		_onboarding_notified_step = step
+	elif step > _onboarding_notified_step:
+		var old_step := _onboarding_notified_step
+		_onboarding_notified_step = step
+		if not logic.onboarding_skipped(st):
+			if step >= total:
+				_toast("Guide terminé : les %d étapes sont validées !" % total, "gold", 4.0)
+			elif old_step >= 0 and old_step < total:
+				var cur_def: Dictionary = logic.onboarding_step_def(st)
+				_toast("Étape validée ! Guide : étape %d sur %d — %s." % [step + 1, total, String(cur_def.get("title", ""))], "teal", 3.6)
+	elif step < _onboarding_notified_step:
+		_onboarding_notified_step = step
+	if not active:
+		_onboarding_shown_step = -1
+		return
+	if step != _onboarding_shown_step or _onboarding_cta_btn == null:
+		_onboarding_shown_step = step
+		_rebuild_onboarding_content(step)
+
+
+func _on_onboarding_cta() -> void:
+	if not Game.logic.onboarding_active(Game.state):
+		return
+	var step: int = Game.logic.onboarding_step_index(Game.state)
+	var def: Dictionary = Game.logic.onboarding_step_def(Game.state)
+	if def.is_empty():
+		return
+	if step == 0:
+		if _current_tab != "mine":
+			show_tab("mine")
+		_tap()
+		return
+	var tab := String(def.get("tab", ""))
+	if tab == "":
+		return
+	if tab != _current_tab:
+		Sfx.play("ui")
+		show_tab(tab)
+	else:
+		Sfx.play("ui")
+		_toast("Guide : " + String(def.get("desc", "")), "gold", 3.0)
+
+
+func _on_onboarding_skip() -> void:
+	if Game.skip_onboarding():
+		Sfx.play("ui")
+		_toast("Guide masqué. Réactive-le dans Réglages.", "info", 3.0)
+	else:
+		Sfx.play("error")
+
+
+func _on_onboarding_resume() -> void:
+	if Game.resume_onboarding():
+		Sfx.play("ui")
+		if _modal_open:
+			close_modal()
+		_toast("Guide de démarrage repris.", "info", 3.0)
+	else:
+		Sfx.play("error")
 
 
 func _rebuild_panel(keep_scroll: bool = true) -> void:
@@ -834,6 +1004,7 @@ func _refresh_hud(force: bool = false) -> void:
 		_hud_cache["recommend"] = rec_txt
 		if _recommend_label != null:
 			_recommend_label.text = rec_txt
+	_refresh_onboarding()
 	var preview: Dictionary = Game.logic.blessing_preview(st, Game.today(), Game.yesterday())
 	var claimable := bool(preview.claimable)
 	var rtxt := "Récompense prête" if claimable else "Revenez demain"
@@ -1597,7 +1768,7 @@ func _rebuild_modal() -> void:
 			body.add_child(_setting_row("sound", "Effets sonores", "Coups, cristaux, Ruée et récompenses.", "sfx", bool(settings.get("sfx", true)), UiKit.COL_TEAL))
 			body.add_child(_setting_row("music", "Musique", "Ambiance céleste en boucle douce.", "music", bool(settings.get("music", true)), UiKit.COL_VIOLET))
 			body.add_child(_setting_row("vibrate", "Vibrations", "Retour haptique sur les coups importants.", "vibrations", bool(settings.get("vibrations", true)), UiKit.COL_GOLD))
-			body.add_child(_howto_card())
+			body.add_child(_guide_card())
 			var reset_btn := UiKit.make_button("Réinitialiser la partie", "danger", 0.0, 34, UiKit.TOUCH_MIN)
 			reset_btn.set_meta("focus_id", "reset")
 			reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1767,29 +1938,52 @@ func _setting_row(icon_name: String, title: String, desc: String, key: String, v
 	return card
 
 
-func _howto_card() -> PanelContainer:
+func _guide_card() -> PanelContainer:
+	var logic = Game.logic
+	var st: Dictionary = Game.state
+	var total: int = logic.onboarding_total()
+	var step: int = logic.onboarding_step_index(st)
+	var skipped: bool = logic.onboarding_skipped(st)
+	var completed: bool = logic.onboarding_completed(st)
 	var card := UiKit.make_panel(UiKit.card_box(24, 18))
 	var v := UiKit.make_col(8)
 	card.add_child(v)
-	v.add_child(UiKit.make_label("Comment jouer", 34, UiKit.COL_GOLD_SOFT, "bold"))
-	var lines := [
-		"Touche le cristal pour frapper. Enchaîne les coups pour monter le combo.",
-		"Remplis la jauge de Ruée pour gagner ×3 éclats pendant 8 s.",
-		"La Forge renforce ton pic, ta Sentinelle et ta chance.",
-		"Les gardiens apparaissent tous les 10 filons, changent de phase et offrent des reliques.",
-		"Débloque des profondeurs : plus dures, plus riches, avec des minerais rares à collectionner.",
-		"L'Empire construit foreuses, extracteurs et raffineries, alimentés en énergie et améliorés par les technologies.",
-		"Les événements miniers offrent des bonus temporaires sans bloquer la mine.",
-		"La Renaissance transforme ta progression en poussière stellaire et conserve ton empire, tes technologies, ton codex et tes sceaux.",
-		"La Renaissance assistée (constellation Boucle maîtrisée) relance l'ère à un seuil réglable, avec ou sans confirmation.",
-		"Les doctrines (onglet Étoiles) donnent un bonus et une contrepartie pour chaque ère ; choisis-les avant de renaître.",
-		"Les minerais s'accumulent dans l'atelier de l'Empire : transforme-les en éclats, Savoir, cristaux, modules ou poussière stellaire.",
-		"Chaque machine a trois modes et peut recevoir un module d'optimisation. Surveille le bilan énergétique pour comprendre son rendement.",
-		"Les gardiens exposent un point faible doré périodique : frappe à ce moment pour infliger ×1,6 dégâts.",
-		"Les Expéditions de la Faille (onglet Défis) enchaînent des salles actives avec des bonus temporaires et des récompenses pour l'empire.",
-	]
-	for line in lines:
-		v.add_child(UiKit.make_label("• " + line, 30, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	v.add_child(UiKit.make_label("Guide de démarrage", 34, UiKit.COL_GOLD_SOFT, "bold"))
+	var status := ""
+	if completed:
+		status = "Terminé : les %d étapes sont validées." % total
+	elif skipped:
+		status = "Masqué à l'étape %d sur %d." % [step + 1, total]
+	else:
+		status = "Étape %d sur %d : %s." % [step + 1, total, String(logic.onboarding_step_def(st).get("title", ""))]
+	v.add_child(UiKit.make_label(status, 28, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	for i in total:
+		var def: Dictionary = GameData.ONBOARDING_STEPS[i]
+		var done := completed or i < step
+		var current := not completed and not skipped and i == step
+		var col := Color(String(def.color))
+		var row := UiKit.make_row(12)
+		var icon_col := UiKit.COL_GREEN if done else (col if current else UiKit.COL_DIM)
+		var badge := UiKit.make_badge("check" if done else String(def.icon), icon_col, 50.0)
+		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(badge)
+		var title := UiKit.make_label(String(def.title), 28, UiKit.COL_TEXT if done or current else UiKit.COL_MUTED, "semi")
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(title)
+		var status_txt := "Validée" if done else ("En cours" if current else ("Masquée" if skipped and i == step else "À venir"))
+		var pill := UiKit.make_pill(status_txt, UiKit.COL_GREEN if done else (col if current else UiKit.COL_DIM), 23)
+		pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(pill)
+		v.add_child(row)
+	if skipped and not completed:
+		var resume := UiKit.make_button("Reprendre le guide", "secondary", 0.0, 30, UiKit.TOUCH_MIN)
+		resume.set_meta("focus_id", "guide_resume")
+		resume.accessibility_name = "Reprendre le guide de démarrage"
+		resume.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		resume.pressed.connect(_on_onboarding_resume)
+		v.add_child(resume)
+	elif not completed:
+		v.add_child(UiKit.make_label("Le guide s'affiche en haut de l'écran ou se replie si l'espace manque ; il reste accessible ici.", 26, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 	return card
 
 

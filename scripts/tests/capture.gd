@@ -183,10 +183,36 @@ func _make_state() -> Dictionary:
 	st.daily.rares = 1
 	st.daily.veins = 1
 	st.milestones_claimed = {"m_first_depth": true}
-	st.tutorial_seen = true
+	st.onboarding_step = 5
+	st.onboarding_skipped = false
 	st.hint_forge_seen = true
 	st.hint_relic_seen = true
 	st.block = Game.logic._make_block(0, "normal", 1, 1)
+	st.auto_timer = -100000.0
+	st.drill_timer = -100000.0
+	st.last_seen = Game.now()
+	return st
+
+
+func _onboarding_state(step: int) -> Dictionary:
+	var st: Dictionary = Game.logic.new_state(Game.now(), Game.today(), Game.yesterday())
+	st.stats.taps = 1 if step >= 1 else 0
+	if step >= 2:
+		st.upgrades.pickaxe = 1
+		st.stats.upgrades_bought = 1
+		st.shards = 320
+	if step >= 3:
+		st.upgrades.sentinel = 1
+		st.stats.upgrades_bought = 2
+		st.stats.taps = 8
+		st.shards = 240
+	if step >= 4:
+		st.machines.drill = 1
+		st.stats.machines_bought = 1
+		st.stats.taps = 18
+		st.shards = 1600
+	st.block = Game.logic._make_block(0, "normal", 1, 0, false, st)
+	st.block.hp = float(st.block.max_hp)
 	st.auto_timer = -100000.0
 	st.drill_timer = -100000.0
 	st.last_seen = Game.now()
@@ -475,6 +501,31 @@ func _run() -> void:
 	await _snap("27_safe_biomes.png")
 	main.close_modal()
 	main.debug_set_safe_insets(0.0, 0.0, 0.0, 0.0)
+	await get_tree().process_frame
+
+	# 10. Onboarding progressif : les 5 étapes et le guide dans les Réglages.
+	var onboarding_files := [
+		"28_onboarding_1_frappe.png",
+		"29_onboarding_2_premiere_amelioration.png",
+		"30_onboarding_3_sentinelle.png",
+		"31_onboarding_4_empire.png",
+		"32_onboarding_5_renaissance.png",
+	]
+	for step in 5:
+		Game.replace_state_for_debug(_onboarding_state(step))
+		main.show_tab("mine")
+		await get_tree().create_timer(0.25).timeout
+		_clear_toasts()
+		await _snap(String(onboarding_files[step]))
+	Game.replace_state_for_debug(_onboarding_state(2))
+	main.show_tab("mine")
+	await get_tree().create_timer(0.2).timeout
+	main._open_modal("settings")
+	await get_tree().create_timer(0.25).timeout
+	_clear_toasts()
+	await _snap("33_guide_reglages.png")
+	main.close_modal()
+	await get_tree().process_frame
 
 	print("CAPTURES TERMINÉES")
 	get_tree().quit(0)

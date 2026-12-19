@@ -39,6 +39,12 @@ Captures réelles du jeu en portrait 1080 × 1920, générées hors écran par `
 | `23_biomes_faille_debloquee.png` | Modale Sanctuaires : Faille déverrouillée et profondeurs |
 | `24_safe_mine.png` | HUD Mine avec zones sûres simulées (encoche 84 px, barre de gestes 48 px) |
 | `27_safe_biomes.png` | Modale Sanctuaires avec zones sûres simulées |
+| `28_onboarding_1_frappe.png` | Onboarding HUD, étape 1 : première frappe (« Frapper le cristal ») |
+| `29_onboarding_2_premiere_amelioration.png` | Onboarding HUD, étape 2 : première amélioration (« Ouvrir la Forge ») |
+| `30_onboarding_3_sentinelle.png` | Onboarding HUD, étape 3 : Sentinelle |
+| `31_onboarding_4_empire.png` | Onboarding HUD, étape 4 : Empire minier |
+| `32_onboarding_5_renaissance.png` | Onboarding HUD, étape 5 : Renaissance |
+| `33_guide_reglages.png` | Réglages : guide de démarrage dynamique avec états Validée / En cours / À venir |
 
 ## Régénérer toutes les captures
 
@@ -50,4 +56,4 @@ godot --path . res://scenes/capture.tscn
 BM_CAPTURE_DIR=/chemin/sortie godot --path . res://scenes/capture.tscn
 ```
 
-Le script `scripts/tests/capture.gd` produit 41 images : les 35 ci-dessus, plus 6 autres vues de contrôle (bas des installations, branche Énergie, Ambre du codex, profondeurs de l'Aube, zones sûres sur Empire et Défis). Les 10 captures V3 (`01b`, `05c`, `06b`, `06c`, `13b`, `16c`, `16d`, `16e`, `16f`, `19b`) ont été ajoutées pour cette refonte ; elles supposent un écran de 1080 × 1920 et ne remplacent pas une vérification sur appareil réel.
+Le script `scripts/tests/capture.gd` produit 47 images : les 41 ci-dessus, plus 6 autres vues de contrôle (bas des installations, branche Énergie, Ambre du codex, profondeurs de l'Aube, zones sûres sur Empire et Défis). Les 10 captures V3 (`01b`, `05c`, `06b`, `06c`, `13b`, `16c`, `16d`, `16e`, `16f`, `19b`) et les 6 captures d'onboarding (`28` à `33`) ont été ajoutées pour cette refonte ; elles supposent un écran de 1080 × 1920 et ne remplacent pas une vérification sur appareil réel.

@@ -69,8 +69,6 @@ var _sb_bar_bg: StyleBoxFlat
 var _sb_bar_fill: StyleBoxFlat
 var _sb_banner: StyleBoxFlat
 var _sb_chip: StyleBoxFlat
-var _sb_tut: StyleBoxFlat
-var _sb_tut_icon: StyleBoxFlat
 var _sb_event: StyleBoxFlat
 
 # Caches de disposition et de palette.
@@ -215,19 +213,6 @@ func _make_styleboxes() -> void:
 	_sb_chip = StyleBoxFlat.new()
 	_sb_chip.set_corner_radius_all(18)
 	_sb_chip.set_border_width_all(2)
-	_sb_tut = StyleBoxFlat.new()
-	_sb_tut.set_corner_radius_all(30)
-	_sb_tut.set_border_width_all(2)
-	_sb_tut.bg_color = Color(0.15, 0.12, 0.04, 0.82)
-	_sb_tut.border_color = Color(1.0, 0.83, 0.42, 0.62)
-	_sb_tut.shadow_color = Color(0, 0, 0, 0.25)
-	_sb_tut.shadow_size = 12
-	_sb_tut.shadow_offset = Vector2(0, 5)
-	_sb_tut_icon = StyleBoxFlat.new()
-	_sb_tut_icon.bg_color = Color(1.0, 0.83, 0.42, 0.2)
-	_sb_tut_icon.set_corner_radius_all(24)
-	_sb_tut_icon.set_border_width_all(2)
-	_sb_tut_icon.border_color = Color(1.0, 0.89, 0.6, 0.55)
 	_sb_event = StyleBoxFlat.new()
 	_sb_event.bg_color = Color(0.035, 0.06, 0.13, 0.90)
 	_sb_event.set_corner_radius_all(24)
@@ -951,7 +936,7 @@ func _paint_static_fg(ci: CanvasItem) -> void:
 
 func _paint_dynamic(ci: CanvasItem) -> void:
 	## Éléments animés : cadre de Ruée, bannière, barre de vie, carte Combo, jauge,
-	## tutoriel, orbe et anneau de la Sentinelle, pioche.
+	## orbe et anneau de la Sentinelle, pioche.
 	if game_state.is_empty() or block_view == null:
 		return
 	var w := size.x
@@ -1104,21 +1089,6 @@ func _paint_dynamic(ci: CanvasItem) -> void:
 		_draw_text_left(ci, FONT_SEMI, _fever_left_txt, gx, cy + 118.0, 28, Color(0.86, 0.9, 1.0, 0.86))
 	else:
 		_draw_bar(ci, Rect2(gx, cy + 58.0, gw, 30.0), fever_meter, pal.primary, Color(1, 1, 1, 0.09))
-
-	# Indication de tutoriel.
-	if not bool(game_state.get("tutorial_seen", false)):
-		var pulse_t := 0.5 + 0.5 * sin(current_time * 4.0)
-		var tw := 560.0
-		var th := 78.0
-		var tx := (w - tw) * 0.5
-		var ty := cr2.position.y + cr2.size.y + 36.0
-		_sb_tut.bg_color = Color(0.15, 0.12, 0.04, 0.76 + 0.08 * pulse_t)
-		_sb_tut.border_color = Color(1.0, 0.83, 0.42, 0.5 + 0.28 * pulse_t)
-		ci.draw_style_box(_sb_tut, Rect2(tx, ty, tw, th))
-		_sb_tut_icon.bg_color = Color(1.0, 0.83, 0.42, 0.16 + 0.1 * pulse_t)
-		ci.draw_style_box(_sb_tut_icon, Rect2(tx + 14.0, ty + 13.0, 52.0, 52.0))
-		IconDraw.draw_icon(ci, "tap", Rect2(tx + 21.0, ty + 20.0, 38.0, 38.0), Color("#FFE08F"))
-		_draw_text_left(ci, FONT_SEMI, "Touchez le cristal pour frapper", tx + 82.0, ty + 50.0, 33, Color("#FFE9B5"))
 
 	# Carte Sentinelle (bord, orbe et anneau teintés par le palier ; textes sur le calque fixe).
 	var sr := _sentinel_rect()

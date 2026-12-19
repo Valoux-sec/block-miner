@@ -87,7 +87,8 @@ func new_state(now: float = 0.0, today: String = "", yesterday: String = "") -> 
 		"blessing": {"streak": 0, "last_date": ""},
 		"achievements_claimed": {},
 		"settings": {"sfx": true, "music": true, "vibrations": true},
-		"tutorial_seen": false,
+		"onboarding_step": 0,
+		"onboarding_skipped": false,
 		"hint_forge_seen": false,
 		"hint_relic_seen": false,
 		"last_seen": now,
@@ -224,7 +225,6 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 	s.auto_timer = _safe_float(raw.get("auto_timer", 0.0), 0.0, 0.0, 100.0)
 	s.drill_timer = _safe_float(raw.get("drill_timer", 0.0), 0.0, 0.0, 100.0)
 	s.event_cooldown_until = _safe_float(raw.get("event_cooldown_until", 0.0), 0.0, 0.0, 1.0e12)
-	s.tutorial_seen = _as_bool(raw.get("tutorial_seen", false))
 	s.last_seen = _safe_float(raw.get("last_seen", 0.0), 0.0, 0.0, 1.0e12)
 	s.created_at = _safe_float(raw.get("created_at", 0.0), 0.0, 0.0, 1.0e12)
 	s.last_now = _safe_float(raw.get("last_now", 0.0), 0.0, 0.0, 1.0e12)
@@ -416,6 +416,18 @@ func sanitize_state(raw: Dictionary) -> Dictionary:
 			s.stats[key] = maxi(0, _safe_int(raw_stats.get(key, 0)))
 	s.stats.ores_discovered = maxi(int(s.stats.ores_discovered), collection_count(s))
 
+	# Onboarding progressif : une ancienne sauvegarde déjà avancée ne rejoue pas le guide.
+	var inferred_onboarding := _infer_onboarding_step(s)
+	var has_onboarding := raw.has("onboarding_step") or raw.has("onboarding_skipped")
+	if has_onboarding:
+		s.onboarding_step = clampi(_safe_int(raw.get("onboarding_step", inferred_onboarding), inferred_onboarding), 0, GameData.ONBOARDING_STEPS.size())
+		s.onboarding_skipped = _as_bool(raw.get("onboarding_skipped", false), false)
+		if inferred_onboarding > int(s.onboarding_step):
+			s.onboarding_step = inferred_onboarding
+	else:
+		var legacy_tutorial_seen := _as_bool(raw.get("tutorial_seen", false))
+		s.onboarding_step = GameData.ONBOARDING_STEPS.size() if legacy_tutorial_seen else inferred_onboarding
+		s.onboarding_skipped = false
 	# Indices : une ancienne sauvegarde déjà avancée ne doit pas les rejouer.
 	var forge_hint_default := int(s.stats.blocks_broken) > 0
 	s.hint_forge_seen = _as_bool(raw.get("hint_forge_seen", forge_hint_default), forge_hint_default)
@@ -1128,6 +1140,81 @@ func can_buy_any_seal(state: Dictionary) -> bool:
 		if can_buy_seal(state, String(def.id)):
 			return true
 	return false
+
+
+func onboarding_total() -> int:
+	return GameData.ONBOARDING_STEPS.size()
+
+
+func onboarding_step_index(state: Dictionary) -> int:
+	return clampi(_safe_int(state.get("onboarding_step", 0)), 0, onboarding_total())
+
+
+func onboarding_skipped(state: Dictionary) -> bool:
+	return _as_bool(state.get("onboarding_skipped", false))
+
+
+func onboarding_completed(state: Dictionary) -> bool:
+	return onboarding_step_index(state) >= onboarding_total()
+
+
+func onboarding_active(state: Dictionary) -> bool:
+	return not onboarding_skipped(state) and not onboarding_completed(state)
+
+
+func onboarding_step_def(state: Dictionary) -> Dictionary:
+	var idx := onboarding_step_index(state)
+	if idx >= onboarding_total():
+		return {}
+	return GameData.ONBOARDING_STEPS[idx]
+
+
+func _infer_onboarding_step(state: Dictionary) -> int:
+	## Étape suivante déduite de la progression réelle (sert aussi à migrer les anciennes sauvegardes).
+	var stats = state.get("stats", {})
+	if not (stats is Dictionary):
+		return 0
+	if _safe_int(stats.get("prestiges", 0)) > 0:
+		return onboarding_total()
+	if _safe_int(stats.get("taps", 0)) < 1:
+		return 0
+	var upgrade_sum := 0
+	for id in UPGRADE_KEYS:
+		upgrade_sum += upgrade_level(state, String(id))
+	if _safe_int(stats.get("upgrades_bought", 0)) < 1 and upgrade_sum <= 0:
+		return 1
+	if upgrade_level(state, "sentinel") <= 0:
+		return 2
+	if _safe_int(stats.get("machines_bought", 0)) < 1 and machines_total(state) <= 0:
+		return 3
+	return 4
+
+
+func onboarding_sync(state: Dictionary) -> bool:
+	## Avance le guide dès que l'étape courante (ou une étape ultérieure) est validée.
+	var before := onboarding_step_index(state)
+	if before >= onboarding_total():
+		return false
+	var inferred := _infer_onboarding_step(state)
+	if inferred > before:
+		state.onboarding_step = inferred
+		return true
+	return false
+
+
+func onboarding_skip(state: Dictionary) -> bool:
+	if not onboarding_active(state):
+		return false
+	state.onboarding_skipped = true
+	return true
+
+
+func onboarding_resume(state: Dictionary) -> bool:
+	if not onboarding_skipped(state) or onboarding_completed(state):
+		return false
+	state.onboarding_skipped = false
+	onboarding_sync(state)
+	return true
 
 
 func take_hints(state: Dictionary) -> Array:
@@ -3956,7 +4043,4 @@ func recommended_action(state: Dictionary) -> String:
 		return "Une expédition de la Faille est disponible dans l'onglet Défis."
 	if can_prestige(state):
 		return "Tu peux renaître pour gagner de la poussière stellaire."
-	var taps_done := _safe_int(state.get("stats", {}).get("taps", 0)) if state.get("stats", {}) is Dictionary else 0
-	if not bool(state.get("tutorial_seen", false)) and taps_done < 3:
-		return "Frappe le cristal pour commencer à miner."
 	return "Enchaîne les filons et remplis ta jauge de Ruée."

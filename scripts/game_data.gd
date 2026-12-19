@@ -73,6 +73,14 @@ const ASSISTED_PRESTIGE_MIN_PCT := 100
 const ASSISTED_PRESTIGE_MAX_PCT := 500
 const ASSISTED_PRESTIGE_STEP := 25
 const ASSISTED_PRESTIGE_DEFAULT_PCT := 100
+# Onboarding progressif : 5 étapes guidées, dans l'ordre.
+const ONBOARDING_STEPS := [
+	{"id": "first_tap", "title": "Première frappe", "desc": "Touche le cristal pour gagner tes premiers éclats.", "icon": "tap", "color": "#FFE08F", "tab": "mine", "cta": "Frapper le cristal", "cta_a11y": "Frapper le cristal"},
+	{"id": "first_upgrade", "title": "Première amélioration", "desc": "Améliore le Pic d'Aurore dans la Forge pour frapper plus fort.", "icon": "hammer", "color": "#5FF3E0", "tab": "forge", "cta": "Ouvrir la Forge", "cta_a11y": "Ouvrir la Forge"},
+	{"id": "sentinel", "title": "Sentinelle", "desc": "Recrute la Sentinelle dans la Forge : elle frappe même hors-ligne.", "icon": "sentinel", "color": "#B8A4FF", "tab": "forge", "cta": "Ouvrir la Forge", "cta_a11y": "Ouvrir la Forge pour recruter la Sentinelle"},
+	{"id": "empire", "title": "Empire minier", "desc": "Construis ta première installation dans l'Empire minier.", "icon": "factory", "color": "#FFB05C", "tab": "empire", "cta": "Ouvrir l'Empire", "cta_a11y": "Ouvrir l'Empire minier"},
+	{"id": "renaissance", "title": "Renaissance", "desc": "Atteins le seuil d'éclats puis renais dans l'onglet Étoiles.", "icon": "star", "color": "#FFD36A", "tab": "stars", "cta": "Ouvrir les Étoiles", "cta_a11y": "Ouvrir les Étoiles pour renaître"},
+]
 const EXTRACTOR_RATE := 0.40
 const DRONE_RATE := 0.005
 const DRONE_OFFLINE_FLAT := 0.002

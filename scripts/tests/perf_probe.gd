@@ -30,7 +30,7 @@ func _process(_delta: float) -> void:
 
 func _make_state(level_max: bool) -> Dictionary:
 	var st: Dictionary = Game.logic.new_state(Game.now(), Game.today(), Game.yesterday())
-	st.tutorial_seen = true
+	st.onboarding_step = 5
 	st.hint_forge_seen = true
 	st.hint_relic_seen = true
 	if level_max:

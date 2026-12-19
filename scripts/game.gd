@@ -238,6 +238,7 @@ func check_day_change() -> bool:
 
 
 func _mark_changed() -> void:
+	logic.onboarding_sync(state)
 	_dirty = true
 	state.last_seen = now()
 	state_changed.emit()
@@ -250,6 +251,7 @@ func consume_offline() -> Dictionary:
 
 
 func replace_state_for_debug(new_state: Dictionary) -> void:
+	logic.onboarding_sync(new_state)
 	state = new_state
 	persist_enabled = false
 	pending_offline = {}
@@ -271,12 +273,11 @@ func tap_now() -> Dictionary:
 	if check_day_change():
 		pass
 	var ev: Dictionary = logic.tap(state, now(), rng)
-	if not bool(state.tutorial_seen) and int(state.stats.taps) >= 3:
-		state.tutorial_seen = true
+	var onboarding_changed := logic.onboarding_sync(state)
 	_dirty = true
 	var hints: Array = logic.take_hints(state)
 	ev["hints"] = hints
-	if bool(ev.get("broke", false)) or String(ev.get("relic_drop", "")) != "" or not hints.is_empty():
+	if bool(ev.get("broke", false)) or String(ev.get("relic_drop", "")) != "" or not hints.is_empty() or onboarding_changed:
 		# Les moments importants sont sauvegardés très vite, hors de la trame de frappe.
 		_schedule_urgent_save()
 	return ev
@@ -608,6 +609,22 @@ func set_setting(key: String, value: bool) -> void:
 	_dirty = true
 	persist()
 	settings_changed.emit()
+
+
+func skip_onboarding() -> bool:
+	if logic.onboarding_skip(state):
+		_mark_changed()
+		persist()
+		return true
+	return false
+
+
+func resume_onboarding() -> bool:
+	if logic.onboarding_resume(state):
+		_mark_changed()
+		persist()
+		return true
+	return false
 
 
 func vibrate(ms: int = 18) -> void:

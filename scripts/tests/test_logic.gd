@@ -49,6 +49,7 @@ func _initialize() -> void:
 	rng.seed = 123456789
 
 	_test_initial_state()
+	_test_onboarding()
 	_test_taps_and_break()
 	_test_combo()
 	_test_fever()
@@ -110,6 +111,80 @@ func _test_initial_state() -> void:
 	_check(_near(logic.pickaxe_damage(s), 10.0), "dégâts de base = 10")
 	_check(_near(logic.crit_chance(s), 0.08), "critique de base = 8 %")
 	_check(logic.sentinel_dps(s) == 0.0 and logic.offline_sps(s) == 0.0, "pas de gain auto sans Sentinelle")
+
+
+func _test_onboarding() -> void:
+	print("• Onboarding progressif")
+	var s := _fresh(0.0)
+	_check(not s.has("tutorial_seen") and int(s.onboarding_step) == 0 and not bool(s.onboarding_skipped), "onboarding : état initial propre, sans ancien champ tutorial_seen")
+	_check(logic.onboarding_total() == 5 and logic.onboarding_active(s) and not logic.onboarding_completed(s) and String(logic.onboarding_step_def(s).get("id", "")) == "first_tap", "onboarding : 5 étapes, actif au départ sur la première frappe")
+	var ids: Array = []
+	var icons: Array = []
+	var tabs: Array = []
+	var meta_ok := true
+	for def in DataScript.ONBOARDING_STEPS:
+		ids.append(String(def.id))
+		icons.append(String(def.icon))
+		tabs.append(String(def.tab))
+		if String(def.title).is_empty() or String(def.desc).length() > 70 or String(def.cta).is_empty() or String(def.cta_a11y).is_empty() or Color(String(def.color)).a <= 0.0:
+			meta_ok = false
+	_check(meta_ok and ids == ["first_tap", "first_upgrade", "sentinel", "empire", "renaissance"], "onboarding : métadonnées complètes et ordre des étapes")
+	_check(icons == ["tap", "hammer", "sentinel", "factory", "star"] and tabs == ["mine", "forge", "forge", "empire", "stars"], "onboarding : icônes et onglets cibles cohérents")
+	_check(not logic.onboarding_sync(s) and int(s.onboarding_step) == 0, "onboarding : aucune progression sans action")
+	logic.tap(s, 1000.0, rng)
+	_check(logic.onboarding_sync(s) and int(s.onboarding_step) == 1 and String(logic.onboarding_step_def(s).get("id", "")) == "first_upgrade", "onboarding : première frappe validée → première amélioration")
+	_check(not logic.onboarding_sync(s), "onboarding : synchronisation idempotente")
+	s.shards = 1000000
+	_check(logic.buy_upgrade(s, "pickaxe") and logic.onboarding_sync(s) and int(s.onboarding_step) == 2, "onboarding : première amélioration validée → Sentinelle")
+	_check(logic.buy_upgrade(s, "sentinel") and logic.onboarding_sync(s) and int(s.onboarding_step) == 3, "onboarding : Sentinelle recrutée → Empire")
+	_check(logic.buy_machine(s, "drill") and logic.onboarding_sync(s) and int(s.onboarding_step) == 4, "onboarding : installation construite → Renaissance")
+	s.run_shards_earned = logic.prestige_threshold(s)
+	logic.prestige(s)
+	_check(logic.onboarding_sync(s) and int(s.onboarding_step) == 5 and logic.onboarding_completed(s) and not logic.onboarding_active(s) and logic.onboarding_step_def(s).is_empty(), "onboarding : Renaissance validée en dernier, même après remise à zéro des améliorations")
+	_check(not logic.onboarding_sync(s), "onboarding : terminé reste stable")
+	var sk := _fresh(0.0)
+	logic.tap(sk, 1000.0, rng)
+	logic.onboarding_sync(sk)
+	_check(logic.onboarding_skip(sk) and logic.onboarding_skipped(sk) and not logic.onboarding_active(sk) and not logic.onboarding_skip(sk), "onboarding : Passer masque le guide")
+	_check(logic.onboarding_resume(sk) and not logic.onboarding_skipped(sk) and logic.onboarding_active(sk) and int(sk.onboarding_step) == 1 and not logic.onboarding_resume(sk), "onboarding : Reprendre restaure le guide à l'étape atteinte")
+	logic.onboarding_skip(sk)
+	sk.stats.prestiges = 1
+	logic.onboarding_sync(sk)
+	_check(int(sk.onboarding_step) == 5 and logic.onboarding_completed(sk) and not logic.onboarding_resume(sk), "onboarding : progression masquée jusqu'à Renaissance, Reprendre refusé une fois terminé")
+	# Migration des anciennes sauvegardes.
+	var legacy_raw: Dictionary = JSON.parse_string(JSON.stringify(_fresh(0.0)))
+	legacy_raw.erase("onboarding_step")
+	legacy_raw.erase("onboarding_skipped")
+	legacy_raw["tutorial_seen"] = true
+	var legacy: Dictionary = logic.sanitize_state(legacy_raw)
+	_check(int(legacy.onboarding_step) == 5 and not bool(legacy.onboarding_skipped) and not legacy.has("tutorial_seen") and not logic.onboarding_active(legacy), "migration : ancien tutoriel vu → guide terminé, ancien champ retiré")
+	var legacy2_raw: Dictionary = JSON.parse_string(JSON.stringify(_fresh(0.0)))
+	legacy2_raw.erase("onboarding_step")
+	legacy2_raw.erase("onboarding_skipped")
+	legacy2_raw["tutorial_seen"] = false
+	legacy2_raw["stats"]["taps"] = 5
+	legacy2_raw["upgrades"]["pickaxe"] = 1
+	legacy2_raw["stats"].erase("upgrades_bought")
+	var legacy2: Dictionary = logic.sanitize_state(legacy2_raw)
+	_check(int(legacy2.onboarding_step) == 2 and logic.onboarding_active(legacy2), "migration : ancien tutoriel non vu → étape déduite de la progression réelle")
+	var partial_raw: Dictionary = JSON.parse_string(JSON.stringify(_fresh(0.0)))
+	partial_raw["onboarding_step"] = 0
+	partial_raw["onboarding_skipped"] = true
+	partial_raw["stats"]["taps"] = 5
+	partial_raw["stats"]["upgrades_bought"] = 2
+	partial_raw["upgrades"]["pickaxe"] = 1
+	partial_raw["upgrades"]["sentinel"] = 1
+	partial_raw["machines"]["drill"] = 1
+	var partial: Dictionary = logic.sanitize_state(partial_raw)
+	_check(int(partial.onboarding_step) == 4 and bool(partial.onboarding_skipped), "migration : étape sauvegardée en retard recalée sur la progression, guide masqué conservé")
+	var explicit_raw: Dictionary = JSON.parse_string(JSON.stringify(_fresh(0.0)))
+	explicit_raw["onboarding_step"] = 4
+	var explicit: Dictionary = logic.sanitize_state(explicit_raw)
+	_check(int(explicit.onboarding_step) == 4 and logic.onboarding_active(explicit), "onboarding : étape sauvegardée respectée")
+	var hostile: Dictionary = logic.sanitize_state({"version": 3, "onboarding_step": {"bad": 1}, "onboarding_skipped": "oui"})
+	_check(int(hostile.onboarding_step) == 0 and bool(hostile.onboarding_skipped), "onboarding : sauvegarde hostile réparée sans exception")
+	var capped: Dictionary = logic.sanitize_state({"version": 3, "onboarding_step": 99, "onboarding_skipped": false})
+	_check(int(capped.onboarding_step) == 5 and logic.onboarding_completed(capped), "onboarding : étape bornée à 5")
 
 
 func _test_taps_and_break() -> void:
@@ -1932,7 +2007,6 @@ func _test_v3_migration() -> void:
 	var rec := _fresh(0.0)
 	rec.stats.taps = 10
 	rec.stats.blocks_broken = 5
-	rec.tutorial_seen = false
 	_check(logic.recommended_action(rec) != "Frappe le cristal pour commencer à miner.", "recommandation : pas de message débutant après plusieurs frappes")
 	var stock_s := _fresh(0.0)
 	stock_s.ore_stock[ore_id] = 12

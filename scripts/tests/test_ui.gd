@@ -102,6 +102,168 @@ func _collect_buttons(node: Node, out: Array) -> void:
 		_collect_buttons(child, out)
 
 
+func _clear_toasts(main) -> void:
+	for child in main.toast_layer.get_children():
+		main.toast_layer.remove_child(child)
+		child.queue_free()
+	if main.has_method("_update_toast_backdrop"):
+		main._update_toast_backdrop()
+
+
+func _test_onboarding_ui(main) -> void:
+	print("• Onboarding progressif (UI)")
+	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
+	main.show_tab("mine")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_clear_toasts(main)
+	var hud_base: float = UiKit.HUD_HEIGHT + main._safe_top
+	_check(main._onboarding_card != null and main._onboarding_card.visible and main._hud_height > hud_base + 150.0 and main.mine_view.hud_height == main._hud_height, "onboarding : carte HUD visible et hauteur du HUD étendue")
+	var card_rect: Rect2 = main._onboarding_card.get_global_rect()
+	_check(card_rect.position.y >= UiKit.HUD_HEIGHT + main._safe_top and card_rect.end.y <= main._hud_height + 1.0, "onboarding : carte sous le HUD sans chevauchement")
+	_check(_node_has_text(main._onboarding_card, "ÉTAPE 1 SUR 5") and _node_has_text(main._onboarding_card, "Première frappe") and _node_has_text(main._onboarding_card, "Touche le cristal"), "onboarding : contenu de l'étape 1")
+	var cta = main._onboarding_cta_btn
+	var skip = main._onboarding_skip_btn
+	_check(cta != null and cta.text == "Frapper le cristal" and cta.custom_minimum_size.y >= UiKit.TOUCH_MIN and String(cta.accessibility_name) == "Frapper le cristal", "onboarding : CTA étape 1 nommé et cible tactile 48 dp")
+	_check(skip != null and skip.text == "Passer" and skip.custom_minimum_size.y >= UiKit.TOUCH_MIN and String(skip.accessibility_name) == "Passer le guide de démarrage", "onboarding : bouton Passer nommé et cible tactile 48 dp")
+	# Focus clavier : les boutons du guide sont focalisables et le focus survit aux rafraîchissements.
+	cta.grab_focus()
+	await get_tree().process_frame
+	var cta_focus_ref = main._onboarding_cta_btn
+	main._refresh_hud(true)
+	await get_tree().process_frame
+	Game.state.shards = 5
+	Game._mark_changed()
+	await get_tree().process_frame
+	_check(cta_focus_ref != null and main._onboarding_cta_btn == cta_focus_ref and cta_focus_ref.has_focus() and cta_focus_ref.focus_mode == Control.FOCUS_ALL and skip.focus_mode == Control.FOCUS_ALL, "onboarding : CTA et Passer focalisables, focus conservé au rafraîchissement sans changement d'étape")
+	# Une frappe tactile réelle dans la zone de minage valide l'étape 1.
+	_clear_toasts(main)
+	var touch := InputEventScreenTouch.new()
+	touch.index = 0
+	touch.pressed = true
+	touch.position = Vector2(540, 900)
+	main._unhandled_input(touch)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(int(Game.state.stats.taps) == 1 and int(Game.state.onboarding_step) == 1 and _node_has_text(main._onboarding_card, "ÉTAPE 2 SUR 5") and _node_has_text(main.toast_layer, "Étape validée"), "onboarding : frappe tactile directe → étape 2 et toast")
+	# CTA de l'étape 1 depuis un autre onglet : retour à la Mine et frappe.
+	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
+	main.show_tab("forge")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_clear_toasts(main)
+	_check(main._current_tab == "forge" and main._onboarding_card.visible and is_equal_approx(main.panels_root.offset_top, main._hud_height), "onboarding : carte visible sur les panneaux, panneau poussé sous le HUD")
+	main._onboarding_cta_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._current_tab == "mine" and int(Game.state.stats.taps) == 1 and int(Game.state.onboarding_step) == 1, "onboarding : CTA étape 1 ramène sur la Mine et frappe le cristal")
+	_check(main._onboarding_cta_btn != null and main._onboarding_cta_btn.text == "Ouvrir la Forge" and _node_has_text(main._onboarding_card, "ÉTAPE 2 SUR 5") and _node_has_text(main._onboarding_card, "Première amélioration"), "onboarding : étape 2 affichée après la première frappe")
+	_check(_node_has_text(main.toast_layer, "Étape validée") and _node_has_text(main.toast_layer, "Première amélioration"), "onboarding : toast de progression à l'étape validée")
+	main._onboarding_cta_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._current_tab == "forge", "onboarding : CTA étape 2 ouvre la Forge")
+	_clear_toasts(main)
+	main._onboarding_cta_btn.pressed.emit()
+	await get_tree().process_frame
+	_check(main._current_tab == "forge" and _node_has_text(main.toast_layer, "Améliore le Pic d'Aurore"), "onboarding : CTA déjà sur le bon onglet donne un retour visuel")
+	Game.state.shards = 100000
+	main._on_buy_upgrade("pickaxe")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(int(Game.state.onboarding_step) == 2 and _node_has_text(main._onboarding_card, "ÉTAPE 3 SUR 5") and _node_has_text(main._onboarding_card, "Sentinelle") and main._onboarding_cta_btn.text == "Ouvrir la Forge", "onboarding : première amélioration → étape Sentinelle")
+	main._on_buy_upgrade("sentinel")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(int(Game.state.onboarding_step) == 3 and _node_has_text(main._onboarding_card, "ÉTAPE 4 SUR 5") and _node_has_text(main._onboarding_card, "Empire minier") and main._onboarding_cta_btn.text == "Ouvrir l'Empire", "onboarding : Sentinelle → étape Empire")
+	main._onboarding_cta_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._current_tab == "empire", "onboarding : CTA étape 4 ouvre l'Empire")
+	main._on_buy_machine("drill")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(int(Game.state.onboarding_step) == 4 and _node_has_text(main._onboarding_card, "ÉTAPE 5 SUR 5") and _node_has_text(main._onboarding_card, "Renaissance") and main._onboarding_cta_btn.text == "Ouvrir les Étoiles", "onboarding : installation construite → étape Renaissance")
+	main._onboarding_cta_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._current_tab == "stars", "onboarding : CTA étape 5 ouvre les Étoiles")
+	_clear_toasts(main)
+	Game.state.run_shards_earned = Game.logic.prestige_threshold(Game.state)
+	main._on_prestige_pressed()
+	await get_tree().process_frame
+	main._confirm_prestige()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(int(Game.state.stats.prestiges) == 1 and int(Game.state.onboarding_step) == 5 and Game.logic.onboarding_completed(Game.state), "onboarding : Renaissance valide la dernière étape")
+	_check(not main._onboarding_card.visible and is_equal_approx(main._hud_height, hud_base), "onboarding : carte masquée et HUD rétabli à la fin du guide")
+	_check(_node_has_text(main.toast_layer, "Guide terminé") and _node_has_text(main.toast_layer, "5 étapes"), "onboarding : toast de fin du guide")
+	# Passer / Reprendre et guide dynamique dans les Réglages.
+	var s2: Dictionary = Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16")
+	s2.stats.taps = 5
+	s2.stats.upgrades_bought = 1
+	s2.upgrades.pickaxe = 1
+	Game.replace_state_for_debug(s2)
+	main.show_tab("mine")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_clear_toasts(main)
+	_check(int(Game.state.onboarding_step) == 2 and main._onboarding_card.visible and _node_has_text(main._onboarding_card, "ÉTAPE 3 SUR 5") and _node_has_text(main._onboarding_card, "Sentinelle"), "onboarding : reprise à l'étape 3 (Sentinelle)")
+	var full_hud: float = main._hud_height
+	main._onboarding_skip_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(bool(Game.state.onboarding_skipped) and not main._onboarding_card.visible and is_equal_approx(main._hud_height, hud_base), "onboarding : Passer masque la carte et rétablit le HUD")
+	_check(_node_has_text(main.toast_layer, "Guide masqué"), "onboarding : toast après Passer")
+	main._open_modal("settings")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.modal_layer, "Guide de démarrage") and not _node_has_text(main.modal_layer, "Comment jouer") and not _node_has_text(main.modal_layer, "Touche le cristal pour frapper"), "réglages : guide dynamique à la place de l'ancienne carte statique")
+	_check(_node_has_text(main.modal_layer, "Masqué à l'étape 3 sur 5") and _node_has_text(main.modal_layer, "Validée") and _node_has_text(main.modal_layer, "Masquée") and _node_has_text(main.modal_layer, "À venir"), "réglages : états du guide masqué (validée, masquée, à venir)")
+	var resume_btn = _find_named_button(main.modal_layer, "Reprendre le guide de démarrage")
+	_check(resume_btn != null and resume_btn.text == "Reprendre le guide" and resume_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "réglages : bouton Reprendre le guide nommé et cible tactile 48 dp")
+	if resume_btn != null:
+		resume_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(not main._modal_open and not bool(Game.state.onboarding_skipped) and main._onboarding_card.visible and is_equal_approx(main._hud_height, full_hud), "onboarding : Reprendre ferme les réglages et restaure la carte")
+	_check(_node_has_text(main.toast_layer, "Guide de démarrage repris"), "onboarding : toast après Reprendre")
+	main._open_modal("settings")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.modal_layer, "Étape 3 sur 5 : Sentinelle.") and _node_has_text(main.modal_layer, "En cours") and _node_has_text(main.modal_layer, "Validée") and _node_has_text(main.modal_layer, "À venir"), "réglages : guide actif avec états mêlés")
+	_check(_find_named_button(main.modal_layer, "Reprendre le guide de démarrage") == null, "réglages : pas de bouton Reprendre quand le guide est actif")
+	main.close_modal()
+	await get_tree().process_frame
+	var done_state: Dictionary = Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16")
+	done_state.stats.taps = 10
+	done_state.stats.prestiges = 1
+	done_state.onboarding_step = 5
+	Game.replace_state_for_debug(done_state)
+	await get_tree().process_frame
+	main._open_modal("settings")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_node_has_text(main.modal_layer, "Terminé : les 5 étapes sont validées.") and _find_named_button(main.modal_layer, "Reprendre le guide de démarrage") == null, "réglages : guide terminé")
+	main.close_modal()
+	await get_tree().process_frame
+	# Espace vertical extrême : la carte se replie pour ne rien chevaucher.
+	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
+	main.show_tab("mine")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	main.debug_set_safe_insets(0.0, 144.0, 0.0, 144.0)
+	await get_tree().process_frame
+	_check(not main._onboarding_card.visible and is_equal_approx(main._hud_height, UiKit.HUD_HEIGHT + 144.0), "onboarding : carte repliée sous forte contrainte verticale")
+	var combo_x: Rect2 = main.mine_view._combo_rect()
+	var sentinel_x: Rect2 = main.mine_view._sentinel_rect()
+	_check(combo_x.end.y <= sentinel_x.position.y - 8.0 and sentinel_x.end.y <= 1920.0 - main._nav_height - 4.0, "onboarding : Combo et Sentinelle sans chevauchement sous forte contrainte")
+	main.debug_set_safe_insets(0.0, 0.0, 0.0, 0.0)
+	await get_tree().process_frame
+	_check(main._onboarding_card.visible and main._hud_height > hud_base + 150.0, "onboarding : carte restaurée quand l'espace revient")
+
+
 func _test_off_tab_aging(main) -> void:
 	# Vieillissement des effets hors onglet Mine (secousse, effets, impacts).
 	var mv = main.mine_view
@@ -557,7 +719,8 @@ func _run() -> void:
 			break
 	_check(trapped and returned, "focus circulaire piégé dans la modale")
 	_check(_font_size_of(main.modal_layer, "Coups, cristaux") == 28, "description de réglage agrandie à 28 px")
-	_check(_font_size_of(main.modal_layer, "Touche le cristal") == 30, "aide Comment jouer agrandie à 30 px")
+	_check(_node_has_text(main.modal_layer, "Guide de démarrage") and _node_has_text(main.modal_layer, "Étape 5 sur 5 : Renaissance.") and _node_has_text(main.modal_layer, "En cours") and not _node_has_text(main.modal_layer, "Comment jouer"), "guide dynamique dans les réglages (actif à l'étape Renaissance)")
+	_check(_font_size_of(main.modal_layer, "Guide de démarrage") == 34 and _font_size_of(main.modal_layer, "Validée") == 23, "guide de démarrage : titre 34 px et statuts 23 px")
 	_check(_font_size_of(main.modal_layer, "sauvegarde automatique") == 26, "pied de page des réglages agrandi à 26 px")
 	var toggle_btn := _find_button(main.modal_layer, "Activé")
 	_check(toggle_btn != null and toggle_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "interrupteur à la cible tactile 48 dp")
@@ -1426,6 +1589,7 @@ func _run() -> void:
 	await get_tree().process_frame
 	_check(is_equal_approx(main._hud_height, base_hud) and is_equal_approx(main._nav_height, base_nav), "marges sûres réinitialisées")
 
+	await _test_onboarding_ui(main)
 	await _test_sfx_music_gating()
 	await _test_autoload_music_toggle(main)
 
