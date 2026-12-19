@@ -423,6 +423,7 @@ func _test_prestige() -> void:
 	_check(s.biomes_unlocked == [true, false, false, false, false, false] and int(s.current_biome) == 0, "biomes remis à zéro")
 	_check(logic.upgrade_level(s, "pickaxe") == 0 and logic.upgrade_level(s, "sentinel") == 0, "améliorations remises à zéro")
 	_check(int(s.stats.prestiges) == 1 and int(s.stats.best_run_shards) >= DataScript.PRESTIGE_THRESHOLD, "statistiques de Renaissance")
+	_check(logic.prestige_threshold(s) == DataScript.PRESTIGE_THRESHOLD * 2, "seuil de Renaissance doublé après la première Renaissance")
 	_check(s.block.hp > 0.0 and s.block.kind != "boss" and int(s.block.biome) == 0, "nouveau filon de départ")
 	_check(_near(float(s.fever_end), 0.0) and int(s.combo) == 0, "Ruée et combo réinitialisés")
 	# Héritage.
@@ -430,6 +431,7 @@ func _test_prestige() -> void:
 	s.run_shards_earned = logic.prestige_threshold(s) * 5
 	var r2: int = logic.prestige(s)
 	_check(r2 == int(floor(3.0 * pow(5.0, 0.55))), "récompense croissante")
+	_check(logic.prestige_threshold(s) == DataScript.PRESTIGE_THRESHOLD * 4, "seuil de Renaissance quadruplé après la deuxième Renaissance")
 	_check(logic.upgrade_level(s, "pickaxe") == 6 and logic.upgrade_level(s, "sentinel") == 2, "Héritage offre des niveaux de départ")
 	_check(int(s.stardust) == 3 + r2, "poussière cumulée")
 	# Plafonds anti-débordement (hautes Renaissances et machines de très haut niveau).

@@ -18,7 +18,7 @@ const OFFLINE_CAP_SECONDS := 12 * 3600
 const FEVER_DURATION := 8.0
 const FEVER_MULT := 3.0
 const PRESTIGE_THRESHOLD := 60000000
-const PRESTIGE_THRESHOLD_GROWTH := 1.5
+const PRESTIGE_THRESHOLD_GROWTH := 2.0
 const MAX_ECONOMY_VALUE := 1000000000000000000
 # Éternité : Forge primordiale (puits permanent de Noyaux et de Savoir) et défis de rendement.
 const ETERNAL_BASE_CORES := 80
