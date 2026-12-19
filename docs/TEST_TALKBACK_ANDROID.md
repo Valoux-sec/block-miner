@@ -180,13 +180,17 @@ Joindre : `talkback_logcat.txt` et les captures `talkshot-*.png` des écrans en 
   de temps d'image fiable au-delà du bruit de charge (appels de dessin inchangés), la mesure A/B temporaire du
   shader seul donne ~0,03 à 0,045 ms gagnés par trame sur ce poste.
 - Builds reconstruits avec Godot 4.8 (fichiers locaux non versionnés, générés dans `build/`) :
-  - `build/craftminer.apk` (28 604 132 octets, 18/12/2026 12:22) : signatures v2 et v3 valides, `craftminer.apk`,
-    libellé « Block Miner », pont d'accessibilité Android présent dans `lib/arm64-v8a/libgodot_android.so`
-    (`onAccessibilityHoverEvent` : 1), aucun script de test ni sonde dans l'APK ;
+  - `build/craftminer.apk` (28 792 548 octets, 19/12/2026 13:08, versionCode 3) : signatures v2 et v3 valides,
+    `craftminer.apk`, libellé « Block Miner », pont d'accessibilité Android présent dans
+    `lib/arm64-v8a/libgodot_android.so` (`onAccessibilityHoverEvent` : 1), correctif de défilement tactile inclus
+    dans les scripts compilés, aucun script de test ni sonde dans l'APK ;
+  - `build/craftminer-release.aab` (27 189 475 octets, 19/12/2026 13:10, versionCode 3) : signature d'upload
+    valide (empreinte SHA-1 `72:E7:30:C7:68:04:A8:C4:42:F6:21:42:2D:13:BB:E6:2E:09:54:C3`), `jarsigner -verify`,
+    `unzip -t` et `bundletool validate` réussis, correctif de défilement tactile inclus ;
   - `build/block-miner.exe` (105 353 784 octets, 18/12/2026 10:06) : démarrage `--headless --quit` sans erreur.
-- **Refonte V3** : les tests ci-dessus portent sur les sources et les scènes headless après la refonte V3 (6 onglets, sous-onglets Empire Installations / Technologies / Atelier / Éternité, doctrines, spécialisations éternelles, modes et modules de machines, expéditions, recommandation contextuelle dans le HUD). Les nouveaux boutons sont nommés pour TalkBack (sous-onglets, modes de machine « Mode … », « Installer un module … », recettes « Raffiner … », doctrines « Choisir/Doc… », expéditions « Lancer l'expédition … », « Frapper la salle d'expédition », « Abandonner l'expédition », spécialisations « Améliorer … », maîtrise « Maîtrise <sanctuaire> », défis éternels « Lancer le défi éternel … », « Défi éternel … », « Abandonner le défi éternel … ») et la recommandation du HUD est un texte non focalisable. L'APK (`build/craftminer.apk`) et l'AAB (`build/craftminer-release.aab`)
-  présents dans `build/` n'ont pas été réexportés après cette refonte ; pour tester TalkBack sur téléphone avec la
-  refonte, relancer d'abord la commande d'export du § 1.
+- **Refonte V3** : les tests ci-dessus portent sur les sources et les scènes headless après la refonte V3 (6 onglets, sous-onglets Empire Installations / Technologies / Atelier / Éternité, doctrines, spécialisations éternelles, modes et modules de machines, expéditions, recommandation contextuelle dans le HUD). Les nouveaux boutons sont nommés pour TalkBack (sous-onglets, modes de machine « Mode … », « Installer un module … », recettes « Raffiner … », doctrines « Choisir/Doc… », expéditions « Lancer l'expédition … », « Frapper la salle d'expédition », « Abandonner l'expédition », spécialisations « Améliorer … », maîtrise « Maîtrise <sanctuaire> », défis éternels « Lancer le défi éternel … », « Défi éternel … », « Abandonner le défi éternel … ») et la recommandation du HUD est un texte non focalisable. L'APK (`build/craftminer.apk`, versionCode 3) et l'AAB (`build/craftminer-release.aab`, versionCode 3) présents dans
+  `build/` ont été réexportés le 19/12/2026 avec Godot 4.8 après la refonte et le correctif de défilement tactile ;
+  ils sont prêts pour un test TalkBack sur téléphone.
 - **Non vérifié** : installation et parcours sur un téléphone Android réel (aucun appareil connecté), donc les annonces
   vocales exactes de TalkBack, son focus d'accessibilité à l'ouverture des modales et le comportement du pont Android
   en conditions réelles restent à confirmer avec les fiches ci-dessus.
