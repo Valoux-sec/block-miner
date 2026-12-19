@@ -70,6 +70,15 @@ func _scroll_to_text(root: Node, needle: String, offset: float = 18.0, exact: bo
 	return true
 
 
+func _scroll_to_bottom(root: Node) -> void:
+	await get_tree().process_frame
+	var scroll := _find_scroll(root)
+	if scroll != null:
+		scroll.scroll_vertical = 100000
+		await get_tree().process_frame
+		await get_tree().process_frame
+
+
 func _make_state() -> Dictionary:
 	var st: Dictionary = Game.logic.new_state(Game.now(), Game.today(), Game.yesterday())
 	st.shards = 248500
@@ -339,15 +348,22 @@ func _run() -> void:
 	_clear_toasts()
 	await _snap("12_collection_faille.png")
 
-	# 5. Étoiles : Renaissance, constellations, sceaux.
+	# 5. Étoiles : sous-onglets Renaissance, Constellations, Sceaux, Doctrines.
 	main.show_tab("stars")
+	await get_tree().create_timer(0.2).timeout
+	main._on_switch_stars_subtab("renaissance")
 	await get_tree().create_timer(0.2).timeout
 	_clear_toasts()
 	await _snap("13_stars.png")
-	await _scroll_to_text(main.panels_root, "SCEAUX D'ÉTERNITÉ")
+	main._on_switch_stars_subtab("constellations")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("13c_stars_constellations.png")
+	main._on_switch_stars_subtab("seals")
+	await get_tree().create_timer(0.2).timeout
 	_clear_toasts()
 	await _snap("14_stars_sceaux.png")
-	await _scroll_to_text(main.panels_root, "BILAN DE L'ÈRE")
+	await _scroll_to_bottom(main.panels_root)
 	_clear_toasts()
 	await _snap("15_stars_sceaux_bas.png")
 	var well_state := _make_state()
@@ -360,13 +376,16 @@ func _run() -> void:
 	Game.replace_state_for_debug(well_state)
 	main.show_tab("stars")
 	await get_tree().create_timer(0.2).timeout
+	main._on_switch_stars_subtab("seals")
+	await get_tree().create_timer(0.2).timeout
 	await _scroll_to_text(main.panels_root, "PUITS DE POUSSIÈRE STELLAIRE")
 	_clear_toasts()
 	await _snap("15b_stars_puits.png")
 	Game.replace_state_for_debug(_make_state())
 	main.show_tab("stars")
 	await get_tree().create_timer(0.2).timeout
-	await _scroll_to_text(main.panels_root, "DOCTRINES DE L'EMPIRE")
+	main._on_switch_stars_subtab("doctrines")
+	await get_tree().create_timer(0.2).timeout
 	_clear_toasts()
 	await _snap("13b_stars_doctrines.png")
 	# Renaissance assistée : confirmation au seuil atteint.
@@ -381,14 +400,14 @@ func _run() -> void:
 	await get_tree().process_frame
 	Game.replace_state_for_debug(_make_state())
 
-	# 6. Défis : rituel, quêtes, chroniques, exploits.
+	# 6. Défis : sous-onglets Aujourd'hui, Objectifs, Activités, Bilan.
 	Game.state.run_shards_earned = 13000000
 	main.show_tab("quests")
 	await get_tree().create_timer(0.2).timeout
+	main._on_switch_quests_subtab("today")
+	await get_tree().create_timer(0.2).timeout
 	_clear_toasts()
 	await _snap("16_quests.png")
-	await _scroll_to_text(main.panels_root, "EXPÉDITIONS DE LA FAILLE")
-	_clear_toasts()
 	var exp_state := _make_state()
 	exp_state.biomes_unlocked[5] = true
 	exp_state.depths_unlocked[5] = [true, false, false]
@@ -396,6 +415,8 @@ func _run() -> void:
 	Game.replace_state_for_debug(exp_state)
 	main.show_tab("quests")
 	await get_tree().create_timer(0.25).timeout
+	main._on_switch_quests_subtab("activities")
+	await get_tree().create_timer(0.2).timeout
 	await _scroll_to_text(main.panels_root, "EXPÉDITIONS DE LA FAILLE")
 	_clear_toasts()
 	await _snap("16c_quests_expeditions.png")
@@ -418,17 +439,23 @@ func _run() -> void:
 	Game.replace_state_for_debug(q_state)
 	main.show_tab("quests")
 	await get_tree().create_timer(0.2).timeout
+	main._on_switch_quests_subtab("activities")
+	await get_tree().create_timer(0.2).timeout
 	await _scroll_to_text(main.panels_root, "DÉFIS DE RENDEMENT")
 	_clear_toasts()
 	await _snap("16b_quests_rendement.png")
 	Game.replace_state_for_debug(_make_state())
 	main.show_tab("quests")
 	await get_tree().create_timer(0.25).timeout
+	main._on_switch_quests_subtab("activities")
+	await get_tree().create_timer(0.2).timeout
 	await _scroll_to_text(main.panels_root, "DÉFIS ÉTERNELS À MODIFICATEURS")
 	_clear_toasts()
 	await _snap("16f_quests_defis_eternels.png")
 	Game.replace_state_for_debug(q_state)
 	main.show_tab("quests")
+	await get_tree().create_timer(0.2).timeout
+	main._on_switch_quests_subtab("objectives")
 	await get_tree().create_timer(0.2).timeout
 	Game.state.run_shards_earned = 980000
 	await _scroll_to_text(main.panels_root, "CHRONIQUES DE L'EMPIRE")
@@ -437,6 +464,13 @@ func _run() -> void:
 	await _scroll_to_text(main.panels_root, "EXPLOITS", 18.0, true)
 	_clear_toasts()
 	await _snap("18_quests_exploits.png")
+	Game.replace_state_for_debug(_make_state())
+	main.show_tab("quests")
+	await get_tree().create_timer(0.2).timeout
+	main._on_switch_quests_subtab("profile")
+	await get_tree().create_timer(0.2).timeout
+	_clear_toasts()
+	await _snap("16g_quests_bilan.png")
 
 	# 7. Modale Sanctuaires & Profondeurs.
 	main.show_tab("mine")
@@ -492,6 +526,8 @@ func _run() -> void:
 	_clear_toasts()
 	await _snap("25_safe_empire.png")
 	main.show_tab("quests")
+	await get_tree().create_timer(0.2).timeout
+	main._on_switch_quests_subtab("today")
 	await get_tree().create_timer(0.2).timeout
 	_clear_toasts()
 	await _snap("26_safe_quests.png")

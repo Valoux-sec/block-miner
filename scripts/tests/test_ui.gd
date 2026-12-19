@@ -137,6 +137,82 @@ func _clear_toasts(main) -> void:
 		main._update_toast_backdrop()
 
 
+func _test_recommend_destinations(main) -> void:
+	print("• Recommandation : destinations directes")
+	# Maîtrise réclamable -> modale Sanctuaires.
+	var st: Dictionary = Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16")
+	st["onboarding_skipped"] = true
+	st.biome_mastery[0].blocks = 25
+	Game.replace_state_for_debug(st)
+	main.show_tab("mine")
+	main._refresh_hud(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(String(Game.logic.recommended_action_info(Game.state).get("modal", "")) == "biomes" and main._recommend_btn.is_visible_in_tree(), "recommandation maîtrise : texte et modale Sanctuaires")
+	main._recommend_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._modal_open and _node_has_text(main.modal_layer, "Sanctuaires & Profondeurs"), "toucher la recommandation de maîtrise ouvre la modale Sanctuaires")
+	main.close_modal()
+	await get_tree().process_frame
+	# Renaissance possible -> Étoiles / Renaissance, même après Doctrines.
+	st = Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16")
+	st["onboarding_skipped"] = true
+	st.run_shards_earned = Game.logic.prestige_threshold(st)
+	Game.replace_state_for_debug(st)
+	main._stars_subtab = "doctrines"
+	main.show_tab("mine")
+	main._refresh_hud(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	main._recommend_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._current_tab == "stars" and main._stars_subtab == "renaissance" and _find_button(main.panels_root, "Renaître") != null, "toucher la recommandation de Renaissance ouvre Étoiles sur Renaissance")
+	# Contrats sans principal -> Défis / Objectifs.
+	st = Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16")
+	st["onboarding_skipped"] = true
+	st.machines["drill"] = 1
+	Game.replace_state_for_debug(st)
+	main.show_tab("mine")
+	main._refresh_hud(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._recommend_label.text.contains("contrat principal"), "recommandation : contrat principal sans titulaire signalé")
+	main._recommend_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._current_tab == "quests" and main._quests_subtab == "objectives" and _node_has_text(main.panels_root, "CONTRATS D'EXPLOITATION"), "toucher la recommandation de contrat ouvre Défis sur Objectifs")
+	# Stock transformable -> Empire / Atelier.
+	var common_ore := ""
+	for o in GameData.ORES:
+		if GameData.ore_category(o) == "commun":
+			common_ore = String(o.id)
+			break
+	Game.logic.set_active_contract(Game.state, "veines")
+	Game.logic._add_ore_stock(Game.state, common_ore, 12)
+	main._refresh_hud(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(String(Game.logic.recommended_action_info(Game.state).get("subtab", "")) == "atelier", "recommandation : stock transformable orienté vers l'atelier")
+	main._recommend_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._current_tab == "empire" and main._empire_subtab == "atelier" and _node_has_text(main.panels_root, "RECETTES DE RAFFINAGE"), "toucher la recommandation d'atelier ouvre Empire sur Atelier")
+	# Faille accessible -> Défis / Activités.
+	Game.state.ore_stock = {}
+	Game.state.biomes_unlocked[5] = true
+	Game.state.seals["eveil_faille"] = 1
+	main.show_tab("mine")
+	main._refresh_hud(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	main._recommend_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._current_tab == "quests" and main._quests_subtab == "activities" and _node_has_text(main.panels_root, "Expéditions disponibles"), "toucher la recommandation d'expédition ouvre Défis sur Activités")
+
+
 func _test_onboarding_ui(main) -> void:
 	print("• Onboarding progressif (UI)")
 	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
@@ -145,9 +221,10 @@ func _test_onboarding_ui(main) -> void:
 	await get_tree().process_frame
 	_clear_toasts(main)
 	var hud_base: float = UiKit.HUD_HEIGHT + main._safe_top
-	_check(main._onboarding_card != null and main._onboarding_card.visible and main._hud_height > hud_base + 150.0 and main.mine_view.hud_height == main._hud_height, "onboarding : carte HUD visible et hauteur du HUD étendue")
+	var hud_without_rec: float = UiKit.HUD_HEIGHT - UiKit.TOUCH_MIN + main._safe_top
+	_check(main._onboarding_card != null and main._onboarding_card.visible and main._hud_height > hud_without_rec + 150.0 and main.mine_view.hud_height == main._hud_height, "onboarding : carte HUD visible et hauteur du HUD étendue")
 	var card_rect: Rect2 = main._onboarding_card.get_global_rect()
-	_check(card_rect.position.y >= UiKit.HUD_HEIGHT + main._safe_top and card_rect.end.y <= main._hud_height + 1.0, "onboarding : carte sous le HUD sans chevauchement")
+	_check(card_rect.position.y >= hud_without_rec and card_rect.end.y <= main._hud_height + 1.0, "onboarding : carte sous les actions sans chevauchement, bandeau de recommandation masqué")
 	_check(_node_has_text(main._onboarding_card, "ÉTAPE 1 SUR 5") and _node_has_text(main._onboarding_card, "Première frappe") and _node_has_text(main._onboarding_card, "Touche le cristal"), "onboarding : contenu de l'étape 1")
 	var cta = main._onboarding_cta_btn
 	var skip = main._onboarding_skip_btn
@@ -203,18 +280,31 @@ func _test_onboarding_ui(main) -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_check(int(Game.state.onboarding_step) == 3 and _node_has_text(main._onboarding_card, "ÉTAPE 4 SUR 5") and _node_has_text(main._onboarding_card, "Empire minier") and main._onboarding_cta_btn.text == "Ouvrir l'Empire", "onboarding : Sentinelle → étape Empire")
+	main._empire_subtab = "techs"
 	main._onboarding_cta_btn.pressed.emit()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(main._current_tab == "empire", "onboarding : CTA étape 4 ouvre l'Empire")
+	_check(main._current_tab == "empire" and main._empire_subtab == "machines" and _find_named_button(main.panels_root, "Construire Foreuse sismique") != null, "onboarding : CTA étape 4 ouvre l'Empire sur Installations, même après un autre sous-onglet")
 	main._on_buy_machine("drill")
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_check(int(Game.state.onboarding_step) == 4 and _node_has_text(main._onboarding_card, "ÉTAPE 5 SUR 5") and _node_has_text(main._onboarding_card, "Renaissance") and main._onboarding_cta_btn.text == "Ouvrir les Étoiles", "onboarding : installation construite → étape Renaissance")
+	main._stars_subtab = "doctrines"
 	main._onboarding_cta_btn.pressed.emit()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(main._current_tab == "stars", "onboarding : CTA étape 5 ouvre les Étoiles")
+	_check(main._current_tab == "stars" and main._stars_subtab == "renaissance" and _find_button(main.panels_root, "Renaître") != null, "onboarding : CTA étape 5 ouvre les Étoiles sur Renaissance, même après Doctrines")
+	main._stars_subtab = "sceaux"
+	main.show_tab("stars")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	main._on_onboarding_cta()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._stars_subtab == "renaissance" and _find_button(main.panels_root, "Renaître") != null, "onboarding : CTA déjà sur les Étoiles ramène au sous-onglet Renaissance")
+	main.show_tab("stars")
+	await get_tree().process_frame
+	_clear_toasts(main)
 	_clear_toasts(main)
 	Game.state.run_shards_earned = Game.logic.prestige_threshold(Game.state)
 	main._on_prestige_pressed()
@@ -282,13 +372,13 @@ func _test_onboarding_ui(main) -> void:
 	await get_tree().process_frame
 	main.debug_set_safe_insets(0.0, 144.0, 0.0, 144.0)
 	await get_tree().process_frame
-	_check(not main._onboarding_card.visible and is_equal_approx(main._hud_height, UiKit.HUD_HEIGHT + 144.0), "onboarding : carte repliée sous forte contrainte verticale")
+	_check(not main._onboarding_card.visible and not main._recommend_btn.visible and is_equal_approx(main._hud_height, UiKit.HUD_HEIGHT - UiKit.TOUCH_MIN + 144.0), "onboarding : carte repliée sous forte contrainte verticale")
 	var combo_x: Rect2 = main.mine_view._combo_rect()
 	var sentinel_x: Rect2 = main.mine_view._sentinel_rect()
 	_check(combo_x.end.y <= sentinel_x.position.y - 8.0 and sentinel_x.end.y <= 1920.0 - main._nav_height - 4.0, "onboarding : Combo et Sentinelle sans chevauchement sous forte contrainte")
 	main.debug_set_safe_insets(0.0, 0.0, 0.0, 0.0)
 	await get_tree().process_frame
-	_check(main._onboarding_card.visible and main._hud_height > hud_base + 150.0, "onboarding : carte restaurée quand l'espace revient")
+	_check(main._onboarding_card.visible and main._hud_height > hud_without_rec + 150.0, "onboarding : carte restaurée quand l'espace revient")
 
 
 func _test_touch_scroll(main) -> void:
@@ -494,6 +584,8 @@ func _run() -> void:
 	_check(main.nav_buttons.size() == 6, "6 onglets de navigation")
 	_check(main._current_tab == "mine", "onglet initial = Mine")
 	_check(main._hud_labels.has("shards") and main._hud_labels.has("crystals") and main._hud_labels.has("stardust"), "pastilles HUD présentes")
+	_check(main._hud_pills.has("shards") and main._hud_pills["shards"].visible and main._hud_pills.has("crystals") and not main._hud_pills["crystals"].visible and main._hud_pills.has("stardust") and not main._hud_pills["stardust"].visible, "HUD : seuls les éclats sont visibles au départ (divulgation progressive)")
+	_check(main._recommend_btn != null and not main._recommend_btn.visible and main._onboarding_card.visible, "HUD : la recommandation laisse la place au guide de démarrage")
 	_check(main.toast_layer.get_child_count() >= 1 and Game.load_note == "", "note de restauration affichée au démarrage")
 
 	# Accessibilité : noms des onglets et boutons icône, tailles HUD.
@@ -585,6 +677,7 @@ func _run() -> void:
 	Game.state.crystals = 100
 	main.show_tab("relics")
 	await get_tree().process_frame
+	_check(main._hud_pills["crystals"].visible and not main._hud_pills["stardust"].visible, "HUD : les cristaux apparaissent dès la première relique, pas la poussière")
 	_check(_font_size_of(main.panels_root, "Cristaux") == 27, "libellé Cristaux agrandi à 27 px")
 	_check(_font_size_of(main.panels_root, "Prochain niveau") == 28, "texte Prochain niveau agrandi à 28 px")
 	main._on_refine_relic("plume")
@@ -599,10 +692,16 @@ func _run() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_check(main._current_tab == "empire" and _node_has_text(main.panels_root, "EMPIRE MINIER") and _find_button(main.panels_root, "Installations") != null, "onglet Empire construit")
+	var has_ore: bool = Game.logic.collection_count(Game.state) > 0 or Game.logic.ore_stock_total(Game.state) > 0
+	_check(_find_button(main.panels_root, "Éternité") == null and (_find_button(main.panels_root, "Atelier") != null) == has_ore, "Empire : Éternité masquée et Atelier montré seulement avec du minerai")
 	_check(_node_has_text(main.panels_root, "Foreuse sismique") and _node_has_text(main.panels_root, "Énergie"), "installations et énergie affichées")
+	_check(not _node_has_text(main.panels_root, "BILAN ÉNERGÉTIQUE") and _find_named_button(main.panels_root, "Mode de Foreuse sismique") == null, "Empire : pas de bouton Mode ni de bilan énergétique avant la première machine")
+	_check(_find_named_button(main.panels_root, "Construire Foreuse sismique") != null and _find_button(main.panels_root, "Construire") != null, "Empire : bouton Construire nommé avec la machine")
 	main._on_buy_machine("drill")
 	await get_tree().process_frame
 	_check(Game.logic.machine_level(Game.state, "drill") == 1 and Game.logic.drill_active(Game.state), "achat d'une foreuse depuis l'Empire")
+	_check(_find_named_button(main.panels_root, "Améliorer Foreuse sismique") != null and not _node_has_text(main.panels_root, "Frappe le filon automatiquement"), "Empire : le bouton devient Améliorer et la description de découverte disparaît")
+	_check(_find_named_button(main.panels_root, "Mode de Foreuse sismique") != null and _find_named_button(main.panels_root, "Installer un module sur Foreuse sismique") == null and _node_has_text(main.panels_root, "BILAN ÉNERGÉTIQUE"), "Empire : Mode et bilan affichés après construction, module masqué sans kit")
 	main._on_switch_empire_subtab("techs")
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -613,19 +712,26 @@ func _run() -> void:
 	main._on_switch_empire_subtab("machines")
 	await get_tree().process_frame
 
-	# Éternité : Forge primordiale (verrouillée sans l'Éveil de la Faille, puis achetable et au maximum).
+	# Éternité : sous-onglet masqué sans l'Éveil de la Faille, puis Forge primordiale achetable et au maximum.
 	Game.state.seals.erase("eveil_faille")
 	Game.state.cores = 1000
 	Game.state.research = 100000
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._empire_subtab == "machines" and _find_button(main.panels_root, "Éternité") == null, "sous-onglet Éternité masqué sans l'Éveil de la Faille")
 	main._on_switch_empire_subtab("eternity")
 	await get_tree().process_frame
-	await get_tree().process_frame
-	_check(main._empire_subtab == "eternity" and _node_has_text(main.panels_root, "FORGE PRIMORDIALE") and _node_has_text(main.panels_root, "Forge verrouillée") and _find_button(main.panels_root, "Fondre") == null, "Forge verrouillée sans l'Éveil de la Faille")
+	_check(main._empire_subtab == "machines", "sous-onglet Éternité inaccessible tant qu'il est verrouillé")
 	Game.state.seals["eveil_faille"] = 1
 	main._rebuild_panel(false)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "Noyau primordial") and _find_button(main.panels_root, "Fondre") != null, "sous-onglet Éternité affiché")
+	_check(_find_button(main.panels_root, "Éternité") != null, "sous-onglet Éternité révélé par l'Éveil de la Faille")
+	main._on_switch_empire_subtab("eternity")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._empire_subtab == "eternity" and _node_has_text(main.panels_root, "FORGE PRIMORDIALE") and _node_has_text(main.panels_root, "Noyau primordial") and _find_button(main.panels_root, "Fondre") != null, "sous-onglet Éternité affiché après l'Éveil de la Faille")
 	var forge_before: int = Game.logic.eternal_level(Game.state)
 	main._on_buy_eternal()
 	await get_tree().process_frame
@@ -696,13 +802,16 @@ func _run() -> void:
 	main._on_switch_relics_subtab("collection")
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(main._relics_subtab == "collection" and _node_has_text(main.panels_root, "Codex des minerais") and _node_has_text(main.panels_root, "Cristal d'aube") and _node_has_text(main.panels_root, "???"), "codex des minerais affiché")
+	_check(main._relics_subtab == "collection" and _find_button(main.panels_root, "Codex") != null and _find_button(main.panels_root, "Collection") == null and _node_has_text(main.panels_root, "Codex des minerais") and _node_has_text(main.panels_root, "Cristal d'aube") and _node_has_text(main.panels_root, "???"), "codex des minerais affiché sous son vrai nom")
 	main._on_switch_relics_subtab("relics")
 	await get_tree().process_frame
 
 	# Constellation.
 	Game.state.stardust = 20
 	main.show_tab("stars")
+	await get_tree().process_frame
+	_check(main._hud_pills["stardust"].visible, "HUD : la poussière stellaire apparaît avec la première Renaissance")
+	main._on_switch_stars_subtab("constellations")
 	await get_tree().process_frame
 	main._on_buy_constellation("clarte")
 	await get_tree().process_frame
@@ -727,12 +836,16 @@ func _run() -> void:
 	main.show_tab("quests")
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "CHRONIQUES DE L'EMPIRE") and _node_has_text(main.panels_root, "Le filon rare"), "chroniques de l'empire affichées")
+	_check(_node_has_text(main.panels_root, "QUÊTES DU JOUR") and not _node_has_text(main.panels_root, "CHRONIQUES DE L'EMPIRE") and not _node_has_text(main.panels_root, "TABLEAU DE BORD"), "Défis : l'onglet Aujourd'hui montre seulement le rituel et les quêtes")
+	main._on_switch_quests_subtab("objectives")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._quests_subtab == "objectives" and _node_has_text(main.panels_root, "CHRONIQUES DE L'EMPIRE") and _node_has_text(main.panels_root, "Le filon rare") and _node_has_text(main.panels_root, "EXPLOITS"), "chroniques et exploits affichés dans Objectifs")
 	main._on_claim_milestone("m_rare")
 	await get_tree().process_frame
 	_check(bool(Game.state.milestones_claimed.get("m_rare", false)), "chronique réclamée depuis les Défis")
 
-	# Défis de rendement : verrouillés sans l'Éveil de la Faille, puis répétables et bornés.
+	# Défis de rendement : sous-onglet Activités masqué sans l'Éveil de la Faille, puis répétables et bornés.
 	Game.state.challenge_tier = 0
 	Game.state.run_shards_earned = 5000000
 	Game.state.cores = 0
@@ -741,12 +854,16 @@ func _run() -> void:
 	main._rebuild_panel(false)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "DÉFIS DE RENDEMENT") and _node_has_text(main.panels_root, "Défis verrouillés") and _find_named_button(main.panels_root, "Défi de rendement") == null, "défis de rendement verrouillés sans l'Éveil de la Faille")
+	_check(_find_button(main.panels_root, "Activités") == null and not _node_has_text(main.panels_root, "DÉFIS DE RENDEMENT") and _find_named_button(main.panels_root, "Défi de rendement") == null, "activités et défis de rendement masqués sans l'Éveil de la Faille")
 	Game.state.seals["eveil_faille"] = 1
 	main._rebuild_panel(false)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "Moisson de l'ère") and _node_has_text(main.panels_root, "Palier suivant : Cadence hors-ligne"), "défi de rendement affiché")
+	_check(_find_button(main.panels_root, "Activités") != null, "sous-onglet Activités révélé par l'Éveil de la Faille")
+	main._on_switch_quests_subtab("activities")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._quests_subtab == "activities" and _node_has_text(main.panels_root, "Moisson de l'ère") and _node_has_text(main.panels_root, "Palier suivant : Cadence hors-ligne"), "défi de rendement affiché dans Activités")
 	main._on_claim_challenge()
 	await get_tree().process_frame
 	_check(Game.logic.challenge_tier(Game.state) == 1 and int(Game.state.cores) == 6 and int(Game.state.research) == 120 and _node_has_text(main.panels_root, "Cadence hors-ligne"), "défi de rendement réclamé")
@@ -756,6 +873,8 @@ func _run() -> void:
 	_check(_node_has_text(main.panels_root, "Tous les paliers de rendement sont terminés") and _find_button(main.panels_root, "Terminé") != null, "défis de rendement au palier maximum")
 	Game.state.seals.erase("eveil_faille")
 	Game.state.challenge_tier = 0
+	main._rebuild_panel(false)
+	await get_tree().process_frame
 
 	# Modale des sanctuaires.
 	Game.state.shards = 10000
@@ -888,8 +1007,10 @@ func _run() -> void:
 	Game.state.stardust = 0
 	main.show_tab("stars")
 	await get_tree().process_frame
+	main._on_switch_stars_subtab("renaissance")
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "RENAISSANCE ASSISTÉE") and _node_has_text(main.panels_root, "Verrouillée") and _find_named_button(main.panels_root, "Renaissance assistée") == null, "Renaissance assistée verrouillée sans Boucle maîtrisée")
+	await get_tree().process_frame
+	_check(main._stars_subtab == "renaissance" and not _node_has_text(main.panels_root, "RENAISSANCE ASSISTÉE") and _find_named_button(main.panels_root, "Renaissance assistée") == null, "Renaissance assistée masquée sans Boucle maîtrisée")
 	Game.state.stardust = 6
 	main.show_tab("stars")
 	await get_tree().process_frame
@@ -952,20 +1073,23 @@ func _run() -> void:
 	await get_tree().process_frame
 	_check(not Game.logic.assisted_prestige_enabled(Game.state), "Renaissance assistée désactivée depuis l'onglet Étoiles")
 
-	# Sceaux d'éternité dans l'onglet Étoiles.
+	# Sceaux d'éternité dans l'onglet Étoiles (sous-onglet dédié).
 	Game.state.stardust = 20
 	main.show_tab("stars")
 	await get_tree().process_frame
+	main._on_switch_stars_subtab("seals")
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "SCEAUX D'ÉTERNITÉ") and _node_has_text(main.panels_root, "Voie de la Destruction"), "sceaux d'éternité affichés")
+	await get_tree().process_frame
+	_check(main._stars_subtab == "seals" and _node_has_text(main.panels_root, "SCEAUX D'ÉTERNITÉ") and _node_has_text(main.panels_root, "Voie de la Destruction"), "sceaux d'éternité affichés")
+	_check(not _node_has_text(main.panels_root, "PUITS DE POUSSIÈRE STELLAIRE") and _find_named_button(main.panels_root, "Puits de poussière stellaire") == null, "puits stellaire masqué avant la fin des sceaux et constellations")
 	main._on_buy_seal("voie_destruction")
 	await get_tree().process_frame
 	_check(Game.logic.seal_level(Game.state, "voie_destruction") == 1, "sceau gravé depuis l'onglet Étoiles")
-	# Puits de poussière stellaire : verrouillé tant que sceaux ou constellations ne sont pas complets.
+	# Puits de poussière stellaire : masqué tant que sceaux ou constellations ne sont pas complets.
 	main._rebuild_panel(false)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "PUITS DE POUSSIÈRE STELLAIRE") and _node_has_text(main.panels_root, "Puits verrouillé") and _find_named_button(main.panels_root, "Puits de poussière stellaire") == null, "puits stellaire verrouillé avant la fin des sceaux et constellations")
+	_check(not _node_has_text(main.panels_root, "PUITS DE POUSSIÈRE STELLAIRE") and _find_named_button(main.panels_root, "Puits de poussière stellaire") == null, "puits stellaire encore masqué avant la fin des sceaux et constellations")
 	for cdef in GameData.CONSTELLATIONS:
 		Game.state.constellations[String(cdef.id)] = int(cdef.max_level)
 	for sdef in GameData.SEALS:
@@ -974,7 +1098,7 @@ func _run() -> void:
 	main._rebuild_panel(false)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "Niv. 0 / %d" % GameData.STARDUST_WELL_MAX_LEVEL) and _find_button(main.panels_root, "Puiser") != null, "puits stellaire ouvert une fois les sceaux et constellations terminés")
+	_check(_node_has_text(main.panels_root, "PUITS DE POUSSIÈRE STELLAIRE") and _node_has_text(main.panels_root, "Niv. 0 / %d" % GameData.STARDUST_WELL_MAX_LEVEL) and _find_button(main.panels_root, "Puiser") != null, "puits stellaire révélé une fois les sceaux et constellations terminés")
 	var poor_btn := _find_named_button(main.panels_root, "Puits de poussière stellaire")
 	_check(poor_btn != null and poor_btn.disabled, "bouton du puits stellaire désactivé sans poussière")
 	Game.state.stardust = 8
@@ -1023,12 +1147,16 @@ func _run() -> void:
 	main.show_tab("quests")
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "CONTRATS D'EXPLOITATION") and _node_has_text(main.panels_root, "Contrats verrouillés") and _find_named_button(main.panels_root, "Contrat Moisson de veines : Réclamer") == null, "contrats verrouillés sans installation")
+	_check(main._quests_subtab == "today" and _node_has_text(main.panels_root, "QUÊTES DU JOUR") and not _node_has_text(main.panels_root, "CONTRATS D'EXPLOITATION"), "Défis : Aujourd'hui par défaut, sans contrats")
+	main._on_switch_quests_subtab("objectives")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._quests_subtab == "objectives" and not _node_has_text(main.panels_root, "CONTRATS D'EXPLOITATION") and _node_has_text(main.panels_root, "CHRONIQUES DE L'EMPIRE") and _find_named_button(main.panels_root, "Contrat Moisson de veines : Réclamer") == null, "contrats masqués sans installation")
 	Game.state.machines["extractor"] = 1
 	main._rebuild_panel(false)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "Aucun contrat principal sélectionné") and _node_has_text(main.panels_root, "Moisson de veines") and _node_has_text(main.panels_root, "Palier 0 / 8"), "contrats d'exploitation affichés avec paliers et rappel du contrat principal")
+	_check(_node_has_text(main.panels_root, "CONTRATS D'EXPLOITATION") and _node_has_text(main.panels_root, "Aucun contrat principal sélectionné") and _node_has_text(main.panels_root, "Moisson de veines") and _node_has_text(main.panels_root, "Palier 0 / 8"), "contrats d'exploitation affichés avec paliers et rappel du contrat principal")
 	var pick_btn := _find_named_button(main.panels_root, "Définir Moisson de veines comme contrat principal")
 	_check(pick_btn != null and not pick_btn.disabled and pick_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "sélection du contrat principal disponible")
 	if pick_btn != null:
@@ -1064,13 +1192,29 @@ func _run() -> void:
 	Game.replace_state_for_debug(Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16"))
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(main._recommend_label != null and main._recommend_label.is_visible_in_tree() and main._recommend_label.text == Game.logic.recommended_action(Game.state) and main._recommend_label.text != "", "recommandation contextuelle affichée dans le HUD")
+	_check(main._recommend_btn != null and not main._recommend_btn.visible and main._onboarding_card.visible, "guide actif : la barre de recommandation reste masquée")
+	main._on_onboarding_skip()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._recommend_btn.is_visible_in_tree() and main._recommend_label.text == Game.logic.recommended_action(Game.state) and main._recommend_label.text != "", "recommandation contextuelle affichée dans le HUD après le guide")
 	Game.state.shards = 500
 	Game.state.research = 100000
 	Game.state.cores = 1000
 	main._refresh_hud(true)
 	await get_tree().process_frame
-	_check(main._recommend_label.text == Game.logic.recommended_action(Game.state) and main._recommend_label.text.contains("Forge"), "recommandation actualisée quand une amélioration est abordable")
+	_check(main._recommend_btn.is_visible_in_tree() and main._recommend_label.text == Game.logic.recommended_action(Game.state) and main._recommend_label.text.contains("Forge"), "recommandation actualisée quand une amélioration est abordable")
+	_check(main._recommend_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "recommandation : cible tactile 48 dp")
+	_check(String(main._recommend_btn.accessibility_name).begins_with("Recommandation : ") and String(main._recommend_btn.accessibility_description).contains("Forge"), "recommandation nommée et destination annoncée pour TalkBack")
+	main._recommend_btn.pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._current_tab == "forge", "toucher la recommandation ouvre directement l'onglet Forge")
+	Game.state.upgrades["sentinel"] = 2
+	Game.state.techs["lien"] = 3
+	var preview_state: Dictionary = Game.state.duplicate(true)
+	preview_state.upgrades["sentinel"] = 3
+	var preview_txt: String = PanelBuilders._upgrade_preview(Game.state, "sentinel")
+	_check(preview_txt.contains("Dégâts auto") and preview_txt.contains(GameData.format_decimal(Game.logic.sentinel_damage(Game.state), 1) + " → " + GameData.format_decimal(Game.logic.sentinel_damage(preview_state), 1)) and preview_txt.contains(GameData.format_decimal(Game.logic.sentinel_interval(preview_state), 2)), "aperçu Sentinelle de la Forge : niveau suivant calculé avec les vrais multiplicateurs")
 	Game.state.machines["drill"] = 2
 	Game.state.machines["reactor"] = 12
 	Game.state.module_kits = 1
@@ -1114,11 +1258,19 @@ func _run() -> void:
 	await get_tree().process_frame
 	_check(int(Game.state.shards) > shards_before and Game.logic.ore_category_stock(Game.state, "commun") == stock_before - 12 and int(Game.state.stats.ores_refined) == 1, "fonte d'éclats réalisée depuis l'atelier")
 	_check(_node_has_text(main.toast_layer, "Fonte d'éclats : +"), "toast de raffinage affiché")
+	_check(_find_button(main.panels_root, "Atelier") != null and _find_button(main.panels_root, "Éternité") == null, "Empire : Atelier révélé par les minerais, Éternité encore masquée")
+	main._on_switch_empire_subtab("eternity")
+	await get_tree().process_frame
+	_check(main._empire_subtab == "atelier", "sous-onglet Éternité inaccessible avant l'Éveil de la Faille")
+	Game.state.seals["eveil_faille"] = 1
+	main._rebuild_panel(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(_find_button(main.panels_root, "Éternité") != null, "sous-onglet Éternité révélé par l'Éveil de la Faille dans l'Atelier")
 	main._on_switch_empire_subtab("eternity")
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "SPÉCIALISATIONS ÉTERNELLES") and _node_has_text(main.panels_root, "Spécialisations verrouillées") and _find_named_button(main.panels_root, "Spécialisation Origine") == null, "spécialisations verrouillées avant la Forge primordiale")
-	Game.state.seals["eveil_faille"] = 1
+	_check(main._empire_subtab == "eternity" and _node_has_text(main.panels_root, "SPÉCIALISATIONS ÉTERNELLES") and _node_has_text(main.panels_root, "Spécialisations verrouillées") and _find_named_button(main.panels_root, "Spécialisation Origine") == null, "spécialisations verrouillées avant la Forge primordiale")
 	main._on_buy_eternal()
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -1149,8 +1301,33 @@ func _run() -> void:
 	await get_tree().process_frame
 	main.show_tab("stars")
 	await get_tree().process_frame
+	main._on_switch_stars_subtab("renaissance")
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "DOCTRINES DE L'EMPIRE") and _node_has_text(main.panels_root, "Cycle neutre"), "doctrines affichées dans les Étoiles")
+	await get_tree().process_frame
+	_check(main._stars_subtab == "renaissance" and not _node_has_text(main.panels_root, "DOCTRINES DE L'EMPIRE") and _find_button(main.panels_root, "Renaître") != null, "Étoiles : Renaissance par défaut, doctrines dans leur sous-onglet")
+	var star_tab_fit := true
+	var star_tab_prev_x := -1.0
+	for star_lbl in ["Renaissance", "Doctrines", "Constellations", "Sceaux"]:
+		var star_tb := _find_button(main.panels_root, star_lbl)
+		if star_tb == null:
+			star_tab_fit = false
+			continue
+		var star_r: Rect2 = star_tb.get_global_rect()
+		if star_r.position.x < -0.5 or star_r.end.x > main.size.x + 0.5 or star_r.position.x < star_tab_prev_x - 0.5:
+			star_tab_fit = false
+		star_tab_prev_x = star_r.end.x
+	_check(star_tab_fit, "Étoiles : les quatre sous-onglets tiennent à l'écran sans chevauchement")
+	var constel_tab := _find_button(main.panels_root, "Constellations")
+	var same_star_size := constel_tab != null and constel_tab.get_theme_font_size("font_size") == 28
+	for star_label in ["Renaissance", "Doctrines", "Sceaux"]:
+		var sb := _find_button(main.panels_root, star_label)
+		if sb == null or sb.get_theme_font_size("font_size") != 28:
+			same_star_size = false
+	_check(same_star_size, "Étoiles : les quatre sous-onglets partagent la même taille de police (28 px) pour ne pas être tronqués")
+	main._on_switch_stars_subtab("doctrines")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._stars_subtab == "doctrines" and _node_has_text(main.panels_root, "DOCTRINES DE L'EMPIRE") and _node_has_text(main.panels_root, "Cycle neutre"), "doctrines affichées dans leur sous-onglet")
 	var doc_btn := _find_named_button(main.panels_root, "Doctrine Destructeur")
 	_check(doc_btn != null and not doc_btn.disabled and doc_btn.custom_minimum_size.y >= UiKit.TOUCH_MIN, "bouton de doctrine actionnable")
 	if doc_btn != null:
@@ -1184,15 +1361,25 @@ func _run() -> void:
 	await get_tree().process_frame
 	main.show_tab("quests")
 	await get_tree().process_frame
+	main._on_switch_quests_subtab("today")
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "TABLEAU DE BORD") and _node_has_text(main.panels_root, "Prochaine étape") and _node_has_text(main.panels_root, "EXPÉDITIONS DE LA FAILLE") and _node_has_text(main.panels_root, "Expéditions verrouillées") and _find_named_button(main.panels_root, "Expéditions de la Faille") == null, "tableau de bord et expéditions verrouillées affichés")
+	await get_tree().process_frame
+	_check(main._quests_subtab == "today" and _find_button(main.panels_root, "Activités") == null and not _node_has_text(main.panels_root, "EXPÉDITIONS DE LA FAILLE") and _find_named_button(main.panels_root, "Expéditions de la Faille") == null, "Défis : expéditions masquées avant l'Éveil de la Faille")
+	main._on_switch_quests_subtab("profile")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._quests_subtab == "profile" and _node_has_text(main.panels_root, "TABLEAU DE BORD") and _node_has_text(main.panels_root, "Sanctuaires") and _node_has_text(main.panels_root, "Codex") and not _node_has_text(main.panels_root, "QUÊTES DU JOUR"), "Défis : le Bilan regroupe les statistiques sans les quêtes")
 	Game.state.biomes_unlocked[5] = true
 	Game.state.seals["eveil_faille"] = 1
 	main._rebuild_panel(false)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	_check(_find_button(main.panels_root, "Activités") != null, "sous-onglet Activités révélé par l'Éveil de la Faille")
+	main._on_switch_quests_subtab("activities")
+	await get_tree().process_frame
+	await get_tree().process_frame
 	var exp_open := _find_named_button(main.panels_root, "Expéditions de la Faille")
-	_check(_node_has_text(main.panels_root, "Expéditions disponibles") and exp_open != null and exp_open.custom_minimum_size.y >= UiKit.TOUCH_MIN, "expéditions ouvertes après l'Éveil de la Faille")
+	_check(main._quests_subtab == "activities" and _node_has_text(main.panels_root, "Expéditions disponibles") and exp_open != null and exp_open.custom_minimum_size.y >= UiKit.TOUCH_MIN, "expéditions ouvertes après l'Éveil de la Faille")
 	if exp_open != null:
 		exp_open.pressed.emit()
 	await get_tree().process_frame
@@ -1287,12 +1474,15 @@ func _run() -> void:
 	main.show_tab("quests")
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check(_node_has_text(main.panels_root, "DÉFIS ÉTERNELS À MODIFICATEURS") and _node_has_text(main.panels_root, "Défis éternels verrouillés") and _find_named_button(main.panels_root, "Lancer le défi éternel Marée de Ruée") == null, "défis éternels verrouillés sans l'Éveil de la Faille")
+	_check(main._quests_subtab == "today" and _find_button(main.panels_root, "Activités") == null and not _node_has_text(main.panels_root, "DÉFIS ÉTERNELS À MODIFICATEURS") and _find_named_button(main.panels_root, "Lancer le défi éternel Marée de Ruée") == null, "défis éternels masqués sans l'Éveil de la Faille")
 	Game.state.seals["eveil_faille"] = 1
 	Game.state.biomes_unlocked[5] = true
 	main._rebuild_panel(false)
 	await get_tree().process_frame
+	main._on_switch_quests_subtab("activities")
 	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(main._quests_subtab == "activities" and _node_has_text(main.panels_root, "DÉFIS ÉTERNELS À MODIFICATEURS"), "défis éternels affichés dans Activités")
 	var start_fureur := _find_named_button(main.panels_root, "Lancer le défi éternel Marée de Ruée")
 	_check(start_fureur != null and not start_fureur.disabled and start_fureur.custom_minimum_size.y >= UiKit.TOUCH_MIN and _node_has_text(main.panels_root, "Modificateur :") and _node_has_text(main.panels_root, "Rang 1"), "défis éternels ouverts après l'Éveil de la Faille avec modificateurs et rangs")
 	if start_fureur != null:
@@ -1729,6 +1919,7 @@ func _run() -> void:
 	_check(is_equal_approx(main._hud_height, base_hud) and is_equal_approx(main._nav_height, base_nav), "marges sûres réinitialisées")
 
 	await _test_touch_scroll(main)
+	await _test_recommend_destinations(main)
 	await _test_onboarding_ui(main)
 	await _test_sfx_music_gating()
 	await _test_autoload_music_toggle(main)

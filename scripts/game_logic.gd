@@ -4373,48 +4373,54 @@ func claim_contract(state: Dictionary, id: String) -> Dictionary:
 	return {"ok": true, "id": id, "tier": int(info.tier), "reward": reward, "ores": granted}
 
 
-func recommended_action(state: Dictionary) -> String:
-	## Prochaine étape utile, affichée dans le tableau de bord.
+func recommended_action_info(state: Dictionary) -> Dictionary:
+	## Prochaine étape utile : texte court et destination (onglet, sous-onglet ou modale).
 	var active := expedition_active(state)
 	if not active.is_empty():
 		if String(active.get("phase", "")) == "buff":
-			return "Choisis un bonus temporaire pour poursuivre ton expédition."
-		return "Ton expédition attend tes frappes dans l'onglet Défis."
+			return {"text": "Choisis un bonus temporaire pour poursuivre ton expédition.", "tab": "quests", "subtab": "activities", "modal": ""}
+		return {"text": "Ton expédition attend tes frappes dans l'onglet Défis.", "tab": "quests", "subtab": "activities", "modal": ""}
 	if can_claim_any_eternal_challenge(state):
-		return "Un défi éternel est prêt à être réclamé dans l'onglet Défis."
+		return {"text": "Un défi éternel est prêt à être réclamé dans l'onglet Défis.", "tab": "quests", "subtab": "activities", "modal": ""}
 	if can_claim_any_mastery(state):
-		return "Un palier de maîtrise de sanctuaire est prêt à être réclamé."
+		return {"text": "Un palier de maîtrise de sanctuaire est prêt à être réclamé.", "tab": "", "subtab": "", "modal": "biomes"}
 	if can_claim_any_contract(state):
-		return "Un contrat d'exploitation est prêt à être réclamé dans l'onglet Défis."
+		return {"text": "Un contrat d'exploitation est prêt à être réclamé dans l'onglet Défis.", "tab": "quests", "subtab": "objectives", "modal": ""}
 	if contracts_unlocked(state):
 		var active_id := String(_contract_state(state).get("active", ""))
 		var active_ok := active_id != "" and contract_unlock_reason(state, active_id) == "" and contract_tier(state, active_id) < GameData.CONTRACT_MAX_TIERS
 		if not active_ok:
 			for def in GameData.CONTRACTS:
 				if contract_unlock_reason(state, String(def.id)) == "" and contract_tier(state, String(def.id)) < GameData.CONTRACT_MAX_TIERS:
-					return "Choisis un contrat principal dans l'onglet Défis."
+					return {"text": "Choisis un contrat principal dans l'onglet Défis.", "tab": "quests", "subtab": "objectives", "modal": ""}
 	if can_unlock_any_biome(state):
-		return "Un nouveau sanctuaire est accessible sur la carte."
+		return {"text": "Un nouveau sanctuaire est accessible sur la carte.", "tab": "", "subtab": "", "modal": "biomes"}
 	if can_buy_any_upgrade(state):
-		return "Tu peux améliorer ton pic dans la Forge."
+		return {"text": "Tu peux améliorer ton pic dans la Forge.", "tab": "forge", "subtab": "", "modal": ""}
 	var spec_ready := false
 	for def in GameData.ETERNAL_SPECS:
 		if can_buy_eternal_spec(state, String(def.id)):
 			spec_ready = true
 			break
 	if can_buy_any_machine(state) or can_buy_any_tech(state) or can_buy_eternal(state) or spec_ready:
-		return "Ton empire peut s'agrandir dans l'onglet Empire."
+		var sub := "eternity" if spec_ready and not can_buy_any_machine(state) and not can_buy_any_tech(state) and not can_buy_eternal(state) else "machines"
+		return {"text": "Ton empire peut s'agrandir dans l'onglet Empire.", "tab": "empire", "subtab": sub, "modal": ""}
 	if can_refine_any_relic(state):
-		return "Une relique peut être affinée dans l'onglet Reliques."
+		return {"text": "Une relique peut être affinée dans l'onglet Reliques.", "tab": "relics", "subtab": "relics", "modal": ""}
 	var refine_ready := false
 	for def in GameData.REFINERY_RECIPES:
 		if can_refine(state, String(def.id)):
 			refine_ready = true
 			break
 	if refine_ready:
-		return "Ton stock de minerais peut être transformé dans l'atelier de l'Empire."
+		return {"text": "Ton stock de minerais peut être transformé dans l'atelier de l'Empire.", "tab": "empire", "subtab": "atelier", "modal": ""}
 	if expeditions_unlocked(state):
-		return "Une expédition de la Faille est disponible dans l'onglet Défis."
+		return {"text": "Une expédition de la Faille est disponible dans l'onglet Défis.", "tab": "quests", "subtab": "activities", "modal": ""}
 	if can_prestige(state):
-		return "Tu peux renaître pour gagner de la poussière stellaire."
-	return "Enchaîne les filons et remplis ta jauge de Ruée."
+		return {"text": "Tu peux renaître pour gagner de la poussière stellaire.", "tab": "stars", "subtab": "renaissance", "modal": ""}
+	return {"text": "Enchaîne les filons et remplis ta jauge de Ruée.", "tab": "mine", "subtab": "", "modal": ""}
+
+
+func recommended_action(state: Dictionary) -> String:
+	## Prochaine étape utile, affichée dans le HUD.
+	return String(recommended_action_info(state).get("text", ""))

@@ -38,12 +38,15 @@ var _offline_info: Dictionary = {}
 var _last_biome := -1
 var _panel_scroll_pos := 0
 var _hud_labels: Dictionary = {}
+var _hud_pills: Dictionary = {}
 var _hud_cache: Dictionary = {}
 var _tiers_fp := -1
 var _hud_timer := 0.0
 var _pending_aurore_tier := 0
 var _empire_subtab := "machines"
 var _relics_subtab := "relics"
+var _stars_subtab := "renaissance"
+var _quests_subtab := "today"
 var _assisted_prompted := false
 var _biome_name_label: Label
 var _ritual_name_label: Label
@@ -54,6 +57,7 @@ var _onboarding_skip_btn: Button
 var _onboarding_active := false
 var _onboarding_shown_step := -1
 var _onboarding_notified_step := -1
+var _recommend_btn: Button
 var _ritual_badge: PanelContainer
 var _biome_badge: PanelContainer
 var _biome_btn: Button
@@ -208,12 +212,15 @@ func _apply_safe_layout(insets: Dictionary) -> void:
 	_safe_right = maxf(0.0, float(insets.get("right", 0.0)))
 	_safe_bottom = maxf(0.0, float(insets.get("bottom", 0.0)))
 	var onboarding_extra_full := ONBOARDING_CARD_H + ONBOARDING_TOP_GAP + ONBOARDING_BOTTOM_GAP
+	# Pendant le guide, le bandeau de recommandation est masqué : sa hauteur est rendue à la carte.
+	var hud_without_rec := HUD_H - UiKit.TOUCH_MIN
 	var available_with_card := 100000.0
 	if size.y > 0.0:
-		available_with_card = size.y - (_safe_top + HUD_H + onboarding_extra_full) - (_safe_bottom + NAV_H)
+		available_with_card = size.y - (_safe_top + hud_without_rec + onboarding_extra_full) - (_safe_bottom + NAV_H)
 	var show_onboarding := _onboarding_active and available_with_card >= ONBOARDING_MIN_MINE_H
 	var onboarding_extra := onboarding_extra_full if show_onboarding else 0.0
-	_hud_height = HUD_H + _safe_top + onboarding_extra
+	_hud_height = (hud_without_rec + onboarding_extra) if _onboarding_active else HUD_H
+	_hud_height += _safe_top
 	_nav_height = NAV_H + _safe_bottom
 	if panels_root != null:
 		panels_root.offset_left = _safe_left
@@ -230,11 +237,14 @@ func _apply_safe_layout(insets: Dictionary) -> void:
 		_hud_margin.add_theme_constant_override("margin_top", int(round(20.0 + _safe_top)))
 	if _onboarding_card != null:
 		_onboarding_card.visible = show_onboarding
-		var card_top := HUD_H + _safe_top + ONBOARDING_TOP_GAP
+		var card_top := (HUD_H - UiKit.TOUCH_MIN) + _safe_top + ONBOARDING_TOP_GAP
 		_onboarding_card.offset_left = 26.0 + _safe_left
 		_onboarding_card.offset_right = -26.0 - _safe_right
 		_onboarding_card.offset_top = card_top
 		_onboarding_card.offset_bottom = card_top + ONBOARDING_CARD_H
+	if _recommend_btn != null:
+		# Une seule recommandation à la fois : le guide masque la barre de prochaine étape.
+		_recommend_btn.visible = not _onboarding_active
 	if nav_bar != null:
 		nav_bar.offset_top = -_nav_height
 		nav_bar.offset_bottom = 0.0
@@ -347,7 +357,54 @@ func _make_currency_pill(icon_name: String, caption: String, color: Color, key: 
 	var val := UiKit.make_label("0", 44, color.lightened(0.2), "num")
 	v.add_child(val)
 	_hud_labels[key] = val
+	_hud_pills[key] = p
 	return p
+
+
+func _make_recommend_button() -> Button:
+	## Cible tactile 48 dp, visuel en bandeau fin centré pour rester discret dans le HUD.
+	var b := UiKit.make_button("", "ghost", 0.0, 24, UiKit.TOUCH_MIN)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.accessibility_name = "Recommandation"
+	b.set_meta("a11y_live", true)
+	for st in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(st, UiKit.box(Color(0, 0, 0, 0), 22, Color(0, 0, 0, 0), 0, 0, 0))
+	b.add_theme_stylebox_override("focus", UiKit.box(Color(0, 0, 0, 0), 22, Color(1, 1, 1, 0.55), 3, 0, 0))
+	var outer := UiKit.make_margin(0, 34, 0, 34)
+	outer.anchor_left = 0.0
+	outer.anchor_right = 1.0
+	outer.anchor_top = 0.0
+	outer.anchor_bottom = 1.0
+	outer.offset_left = 0.0
+	outer.offset_right = 0.0
+	outer.offset_top = 0.0
+	outer.offset_bottom = 0.0
+	outer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(outer)
+	var capsule := PanelContainer.new()
+	capsule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	capsule.add_theme_stylebox_override("panel", UiKit.box(Color(1, 1, 1, 0.055), 22, Color(1, 1, 1, 0.13), 2, 0, 0, false))
+	outer.add_child(capsule)
+	var m := UiKit.make_margin(16, 0, 14, 0)
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	capsule.add_child(m)
+	var row := UiKit.make_row(10)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.add_child(row)
+	var lbl := UiKit.make_label("", 24, UiKit.COL_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_CENTER)
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	lbl.clip_text = true
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(lbl)
+	var arrow := UiKit.make_label("→", 26, UiKit.COL_GOLD_SOFT, "bold")
+	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(arrow)
+	_recommend_label = lbl
+	b.pressed.connect(_on_recommend_pressed)
+	return b
 
 
 func _make_hud_badge(button: Button) -> PanelContainer:
@@ -482,18 +539,9 @@ func _build_hud() -> void:
 	_biome_badge = _make_hud_badge(biome_btn)
 	_ritual_badge = _make_hud_badge(ritual_btn)
 
-	# Ligne 4 : recommandation contextuelle discrète (une seule à la fois).
-	var rec_panel := UiKit.make_panel(UiKit.box(Color(0.03, 0.06, 0.13, 0.72), 18, Color(UiKit.COL_GOLD, 0.28), 1, 12, 4))
-	rec_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rec_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var rec_margin := UiKit.make_label("", 24, UiKit.COL_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_CENTER)
-	rec_margin.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	rec_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rec_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rec_panel.add_child(rec_margin)
-	rec_panel.set_meta("a11y_live", true)
-	v.add_child(rec_panel)
-	_recommend_label = rec_margin
+	# Ligne 4 : recommandation contextuelle cliquable (une seule à la fois, masquée pendant le guide).
+	_recommend_btn = _make_recommend_button()
+	v.add_child(_recommend_btn)
 	_build_onboarding_card()
 
 
@@ -702,9 +750,21 @@ func _on_onboarding_cta() -> void:
 	var tab := String(def.get("tab", ""))
 	if tab == "":
 		return
+	# Le guide ouvre le sous-onglet utile même si le joueur en avait laissé un autre.
+	var guide_sub := ""
+	if tab == "empire":
+		guide_sub = "machines"
+	elif tab == "stars":
+		guide_sub = "renaissance"
 	if tab != _current_tab:
 		Sfx.play("ui")
+		if guide_sub != "":
+			_apply_recommended_subtab(tab, guide_sub)
 		show_tab(tab)
+	elif guide_sub != "" and _apply_recommended_subtab(tab, guide_sub):
+		Sfx.play("ui")
+		_panel_scroll_pos = 0
+		_rebuild_panel(false)
 	else:
 		Sfx.play("ui")
 		_toast("Guide : " + String(def.get("desc", "")), "gold", 3.0)
@@ -758,13 +818,17 @@ func _rebuild_panel(keep_scroll: bool = true) -> void:
 		"forge":
 			panel = PanelBuilders.build_forge(Game.state, _on_buy_upgrade)
 		"empire":
+			if not PanelBuilders._has_subtab(PanelBuilders.empire_subtabs(Game.state), _empire_subtab):
+				_empire_subtab = "machines"
 			panel = PanelBuilders.build_empire(Game.state, _empire_subtab, _on_buy_machine, _on_buy_tech, _on_switch_empire_subtab, _on_buy_eternal, _on_machine_mode, _on_install_module, _on_refine, _on_buy_eternal_spec, _on_respec_eternal_specs)
 		"relics":
 			panel = PanelBuilders.build_relics(Game.state, _on_refine_relic, _on_switch_relics_subtab, _relics_subtab)
 		"stars":
-			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed, _on_buy_seal, _on_buy_stardust_well, _on_assisted_toggle, _on_assisted_threshold, _on_assisted_confirm, _on_choose_doctrine)
+			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed, _on_buy_seal, _on_buy_stardust_well, _on_assisted_toggle, _on_assisted_threshold, _on_assisted_confirm, _on_choose_doctrine, _stars_subtab, _on_switch_stars_subtab)
 		"quests":
-			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone, _on_claim_challenge, _on_expedition_open, _on_start_eternal_challenge, _on_claim_eternal_challenge, _on_abandon_eternal_challenge, _on_set_active_contract, _on_claim_contract)
+			if not PanelBuilders._has_subtab(PanelBuilders.quests_subtabs(Game.state), _quests_subtab):
+				_quests_subtab = "today"
+			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone, _on_claim_challenge, _on_expedition_open, _on_start_eternal_challenge, _on_claim_eternal_challenge, _on_abandon_eternal_challenge, _on_set_active_contract, _on_claim_contract, _quests_subtab, _on_switch_quests_subtab)
 	if panel != null:
 		panels_root.add_child(panel)
 		if panel is ScrollContainer:
@@ -993,17 +1057,40 @@ func _refresh_hud(force: bool = false) -> void:
 			var lbl: Label = _hud_labels.get(k, null)
 			if lbl != null:
 				lbl.text = String(vals[k])
+	# Divulgation progressive : une monnaie n'apparaît qu'une fois rencontrée.
+	var stats: Dictionary = st.get("stats", {}) if st.get("stats", {}) is Dictionary else {}
+	var pill_vis := {
+		"crystals": int(st.crystals) > 0 or Game.logic.relics_owned(st) > 0 or int(stats.get("prestiges", 0)) > 0,
+		"stardust": int(st.stardust) > 0 or int(stats.get("prestiges", 0)) > 0 or int(stats.get("stardust_earned", 0)) > 0 or int(st.get("stardust_well_level", 0)) > 0,
+	}
+	for k in pill_vis.keys():
+		if force or _hud_cache.get("vis_" + k, null) != pill_vis[k]:
+			_hud_cache["vis_" + k] = pill_vis[k]
+			var pill: Control = _hud_pills.get(k, null)
+			if pill != null:
+				pill.visible = bool(pill_vis[k])
 	var biome_def := GameData.biome(int(st.current_biome))
 	var bname := String(biome_def.name)
 	if force or String(_hud_cache.get("biome", "")) != bname:
 		_hud_cache["biome"] = bname
 		if _biome_name_label != null:
 			_biome_name_label.text = bname
-	var rec_txt: String = Game.logic.recommended_action(st)
+	var rec_info: Dictionary = Game.logic.recommended_action_info(st)
+	var rec_txt := String(rec_info.get("text", ""))
 	if force or String(_hud_cache.get("recommend", "")) != rec_txt:
 		_hud_cache["recommend"] = rec_txt
 		if _recommend_label != null:
 			_recommend_label.text = rec_txt
+	if _recommend_btn != null:
+		_recommend_btn.accessibility_name = "Recommandation : " + rec_txt
+		var rec_modal := String(rec_info.get("modal", ""))
+		var rec_tab := String(rec_info.get("tab", ""))
+		if rec_modal == "biomes":
+			_recommend_btn.accessibility_description = "Ouvrir la carte des sanctuaires"
+		elif rec_tab != "" and rec_tab != _current_tab:
+			_recommend_btn.accessibility_description = "Aller à l'onglet " + _tab_label(rec_tab)
+		else:
+			_recommend_btn.accessibility_description = ""
 	_refresh_onboarding()
 	var preview: Dictionary = Game.logic.blessing_preview(st, Game.today(), Game.yesterday())
 	var claimable := bool(preview.claimable)
@@ -1061,10 +1148,82 @@ func _on_state_changed() -> void:
 		_rebuild_panel()
 
 
+func _tab_label(tab_id: String) -> String:
+	for tab in TABS:
+		if String(tab.id) == tab_id:
+			return String(tab.label)
+	return ""
+
+
+func _apply_recommended_subtab(tab: String, sub: String) -> bool:
+	## Ouvre directement le bon sous-onglet quand la recommandation vise un onglet à sous-menus.
+	if sub == "":
+		return false
+	if tab == "empire" and PanelBuilders._has_subtab(PanelBuilders.empire_subtabs(Game.state), sub) and _empire_subtab != sub:
+		_empire_subtab = sub
+		return true
+	if tab == "stars" and _stars_subtab != sub:
+		_stars_subtab = sub
+		return true
+	if tab == "quests" and PanelBuilders._has_subtab(PanelBuilders.quests_subtabs(Game.state), sub) and _quests_subtab != sub:
+		_quests_subtab = sub
+		return true
+	if tab == "relics" and _relics_subtab != sub:
+		_relics_subtab = sub
+		return true
+	return false
+
+
+func _on_recommend_pressed() -> void:
+	if _modal_open or Game.state.is_empty():
+		return
+	var info: Dictionary = Game.logic.recommended_action_info(Game.state)
+	if String(info.get("modal", "")) == "biomes":
+		Sfx.play("ui")
+		_open_modal("biomes")
+		return
+	var tab := String(info.get("tab", ""))
+	if tab == "":
+		return
+	var changed := _apply_recommended_subtab(tab, String(info.get("subtab", "")))
+	if tab == _current_tab:
+		if changed:
+			Sfx.play("ui")
+			_panel_scroll_pos = 0
+			_rebuild_panel(false)
+		else:
+			_refresh_hud(true)
+		return
+	Sfx.play("ui")
+	show_tab(tab)
+
+
 func _on_switch_empire_subtab(subtab: String) -> void:
 	if _empire_subtab == subtab:
 		return
+	if not PanelBuilders._has_subtab(PanelBuilders.empire_subtabs(Game.state), subtab):
+		return
 	_empire_subtab = subtab
+	Sfx.play("ui")
+	_panel_scroll_pos = 0
+	_rebuild_panel(false)
+
+
+func _on_switch_stars_subtab(subtab: String) -> void:
+	if _stars_subtab == subtab:
+		return
+	_stars_subtab = subtab
+	Sfx.play("ui")
+	_panel_scroll_pos = 0
+	_rebuild_panel(false)
+
+
+func _on_switch_quests_subtab(subtab: String) -> void:
+	if _quests_subtab == subtab:
+		return
+	if not PanelBuilders._has_subtab(PanelBuilders.quests_subtabs(Game.state), subtab):
+		return
+	_quests_subtab = subtab
 	Sfx.play("ui")
 	_panel_scroll_pos = 0
 	_rebuild_panel(false)
@@ -1565,6 +1724,8 @@ func _on_reset_confirm() -> void:
 	_tiers_fp = -1
 	_empire_subtab = "machines"
 	_relics_subtab = "relics"
+	_stars_subtab = "renaissance"
+	_quests_subtab = "today"
 	mine_view.clear_banner_queue()
 	Game.reset_game()
 	Sfx.apply_settings(Game.state.settings)
@@ -1591,6 +1752,7 @@ func _on_ritual_pressed() -> void:
 	if _modal_open:
 		return
 	Sfx.play("ui")
+	_quests_subtab = "today"
 	show_tab("quests")
 
 

@@ -84,10 +84,15 @@ static func _cost_row(icon_name: String, amount_text: String, color: Color, affo
 
 static func _subtab_row(options: Array, active: String, on_switch: Callable) -> HBoxContainer:
 	var row := UiKit.make_row(10)
+	# Taille unique par rangée : un libellé long abaisse toute la rangée à 28 px pour rester lisible.
+	var label_size := 32
+	for opt in options:
+		if String(opt[1]).length() > 12:
+			label_size = 28
 	for opt in options:
 		var oid := String(opt[0])
 		var label := String(opt[1])
-		var b := UiKit.make_button(label, "primary" if oid == active else "secondary", 0.0, 32, UiKit.TOUCH_MIN)
+		var b := UiKit.make_button(label, "primary" if oid == active else "secondary", 0.0, label_size, UiKit.TOUCH_MIN)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.accessibility_name = label
 		if on_switch.is_valid():
@@ -96,13 +101,41 @@ static func _subtab_row(options: Array, active: String, on_switch: Callable) -> 
 	return row
 
 
+static func _has_subtab(options: Array, id: String) -> bool:
+	for opt in options:
+		if String(opt[0]) == id:
+			return true
+	return false
+
+
+static func empire_subtabs(state: Dictionary) -> Array:
+	## Divulgation progressive : l'Atelier n'apparaît qu'avec du minerai, l'Éternité avec l'Éveil de la Faille.
+	var options: Array = [["machines", "Installations"], ["techs", "Technologies"]]
+	var logic = Game.logic
+	if logic.collection_count(state) > 0 or logic.ore_stock_total(state) > 0:
+		options.append(["atelier", "Atelier"])
+	if logic.eternal_unlocked(state) or logic.eternal_level(state) > 0:
+		options.append(["eternity", "Éternité"])
+	return options
+
+
+static func quests_subtabs(state: Dictionary) -> Array:
+	## Aujourd'hui et Objectifs sont toujours là ; Activités n'apparaît qu'avec la Faille.
+	var options: Array = [["today", "Aujourd'hui"], ["objectives", "Objectifs"]]
+	var logic = Game.logic
+	if logic.challenges_unlocked(state) or logic.expeditions_unlocked(state):
+		options.append(["activities", "Activités"])
+	options.append(["profile", "Bilan"])
+	return options
+
+
 # ---------------------------------------------------------------------------
 # FORGE
 # ---------------------------------------------------------------------------
 
 static func build_forge(state: Dictionary, on_buy: Callable) -> Control:
 	var logic = Game.logic
-	var parts: Array = _scroll_root("FORGE CÉLESTE", "Forge", "Renforce ton pic, ta cadence et ta chance. Chaque éclat dépensé te rapproche du prochain sanctuaire.")
+	var parts: Array = _scroll_root("FORGE CÉLESTE", "Forge", "Renforce ton pic, ta cadence et ta chance avec tes éclats.")
 	var scroll: ScrollContainer = parts[0]
 	var v: VBoxContainer = parts[1]
 
@@ -117,7 +150,7 @@ static func build_forge(state: Dictionary, on_buy: Callable) -> Control:
 	var a_tier := int(summary.tier)
 	var a_col: Color = summary.color
 	var a_card := UiKit.make_panel(UiKit.box(Color(0.05, 0.08, 0.165, 0.88), 26, Color(a_col, 0.36), 2, 22, 18))
-	var a_col_box := UiKit.make_col(8)
+	var a_col_box := UiKit.make_col(6)
 	a_card.add_child(a_col_box)
 	var a_head := UiKit.make_row(12)
 	a_col_box.add_child(a_head)
@@ -125,15 +158,18 @@ static func build_forge(state: Dictionary, on_buy: Callable) -> Control:
 	a_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	a_head.add_child(a_title)
 	a_head.add_child(UiKit.make_pill(String(summary.name), a_col, 26))
-	a_col_box.add_child(UiKit.make_label("Améliore les quatre forces pour faire évoluer le décor et les effets.", 28, C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
-	a_col_box.add_child(_tier_pips(a_tier, a_col, 14.0))
+	var a_meta := UiKit.make_row(12)
+	a_col_box.add_child(a_meta)
+	var a_pips := _tier_pips(a_tier, a_col, 12.0)
+	a_pips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	a_meta.add_child(a_pips)
 	var next_t := int(summary.next_threshold)
 	if next_t > 0:
-		a_col_box.add_child(UiKit.make_bar(float(int(summary.total) - int(summary.start)), float(maxi(1, next_t - int(summary.start))), a_col, 14.0))
-		a_col_box.add_child(UiKit.make_label("Niveaux cumulés : %d / %d" % [int(summary.total), next_t], 26, C_MUTED, "semi"))
+		a_meta.add_child(UiKit.make_label("Niveaux : %d / %d" % [int(summary.total), next_t], 26, C_MUTED, "semi"))
+		a_col_box.add_child(UiKit.make_bar(float(int(summary.total) - int(summary.start)), float(maxi(1, next_t - int(summary.start))), a_col, 12.0))
 	else:
-		a_col_box.add_child(UiKit.make_bar(1.0, 1.0, a_col, 14.0))
-		a_col_box.add_child(UiKit.make_label("Palier maximal atteint : %d niveaux" % int(summary.total), 26, C_MUTED, "semi"))
+		a_meta.add_child(UiKit.make_label("Palier max · %d niveaux" % int(summary.total), 26, C_MUTED, "semi"))
+		a_col_box.add_child(UiKit.make_bar(1.0, 1.0, a_col, 12.0))
 	v.add_child(a_card)
 
 	v.add_child(_section_title("AMÉLIORATIONS"))
@@ -166,8 +202,10 @@ static func build_forge(state: Dictionary, on_buy: Callable) -> Control:
 		tier_row.add_child(_tier_pips(u_tier, tcol, 10.0))
 		tier_row.add_child(UiKit.make_label("Palier %d • %s" % [u_tier, VisualTiers.upgrade_name(id, u_tier)], 28, tcol.lightened(0.22), "semi"))
 		info.add_child(tier_row)
-		info.add_child(UiKit.make_label(String(def.desc), 30, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-		info.add_child(UiKit.make_label(_upgrade_preview(state, id), 30, col.lightened(0.24), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+		if lvl == 0:
+			# Description utile à la découverte ; ensuite l'aperçu chiffré suffit.
+			info.add_child(UiKit.make_label(String(def.desc), 30, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+		info.add_child(UiKit.make_label(_upgrade_preview(state, id), 28, col.lightened(0.24), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 
 		var action := UiKit.make_col(8)
 		action.custom_minimum_size.x = 224.0
@@ -180,36 +218,36 @@ static func build_forge(state: Dictionary, on_buy: Callable) -> Control:
 		btn.pressed.connect(on_buy.bind(id))
 		action.add_child(btn)
 		v.add_child(card)
-
-	v.add_child(_tip_card("info", "Enchaîne les coups pour monter ton combo. La jauge de Ruée déclenche ×3 éclats pendant 8 s : garde le rythme ! Chaque palier de Résonance amplifie les effets du combo.", C_TEAL))
 	return scroll
 
 
 static func _upgrade_preview(state: Dictionary, id: String) -> String:
+	## Aperçu du niveau suivant calculé par les vraies fonctions de règles (multiplicateurs inclus).
 	var logic = Game.logic
 	var lvl: int = logic.upgrade_level(state, id)
+	var next_state: Dictionary = state.duplicate(true)
+	if typeof(next_state.get("upgrades")) != TYPE_DICTIONARY:
+		next_state["upgrades"] = {}
+	next_state.upgrades[id] = lvl + 1
 	match id:
 		"pickaxe":
 			var now: float = logic.pickaxe_damage(state)
-			var base_now := 10.0 + 3.0 * float(lvl)
-			var mult := now / base_now
-			var nxt := now + 3.0 * mult
+			var nxt: float = logic.pickaxe_damage(next_state)
 			return "Dégâts : %s → %s" % [GameData.format_number(int(round(now))), GameData.format_number(int(round(nxt)))]
 		"resonance":
 			var max_now: int = logic.combo_max(state)
-			var max_next: int = GameData.COMBO_BASE_MAX + GameData.COMBO_LEVEL_MAX * (lvl + 1)
+			var max_next: int = logic.combo_max(next_state)
 			var win_now: float = logic.combo_window(state)
-			var win_next: float = GameData.COMBO_BASE_WINDOW + GameData.COMBO_LEVEL_WINDOW * float(lvl + 1)
-			return "Combo max : %d → %d\nFenêtre : %s s → %s s" % [max_now, max_next, GameData.format_decimal(win_now, 2), GameData.format_decimal(win_next, 2)]
+			var win_next: float = logic.combo_window(next_state)
+			return "Combo %d → %d  •  Fenêtre %s → %s s" % [max_now, max_next, GameData.format_decimal(win_now, 2), GameData.format_decimal(win_next, 2)]
 		"sentinel":
 			if lvl == 0:
 				return "Débloque les frappes automatiques et le butin hors-ligne."
 			var dmg_now: float = logic.sentinel_damage(state)
-			var dmg_next := 5.0 + 2.4 * float(lvl + 1)
-			var speed := 1.0 + logic.relic_bonus(state, "boussole") + 0.10 * float(logic.constellation_level(state, "maree"))
+			var dmg_next: float = logic.sentinel_damage(next_state)
 			var int_now: float = logic.sentinel_interval(state)
-			var int_next: float = maxf(0.55, 2.2 - 0.05 * float(lvl + 1)) / speed
-			return "Dégâts auto : %s → %s\nCadence : %s s → %s s" % [
+			var int_next: float = logic.sentinel_interval(next_state)
+			return "Dégâts auto : %s → %s  •  %s → %s s" % [
 				GameData.format_decimal(dmg_now, 1), GameData.format_decimal(dmg_next, 1),
 				GameData.format_decimal(int_now, 2), GameData.format_decimal(int_next, 2)
 			]
@@ -217,8 +255,8 @@ static func _upgrade_preview(state: Dictionary, id: String) -> String:
 			var now_pct := 12 * lvl
 			var next_pct := 12 * (lvl + 1)
 			var gold_now: float = logic.golden_chance(state) * 100.0
-			var gold_next: float = minf(35.0, 12.0 + 0.4 * float(lvl + 1))
-			return "+%d %% → +%d %% d'éclats\nFilon doré : %s %% → %s %%" % [now_pct, next_pct, GameData.format_decimal(gold_now, 1), GameData.format_decimal(gold_next, 1)]
+			var gold_next: float = logic.golden_chance(next_state) * 100.0
+			return "+%d → +%d %% éclats  •  Filon doré %s → %s %%" % [now_pct, next_pct, GameData.format_decimal(gold_now, 1), GameData.format_decimal(gold_next, 1)]
 	return ""
 
 
@@ -228,10 +266,10 @@ static func _upgrade_preview(state: Dictionary, id: String) -> String:
 
 static func build_relics(state: Dictionary, on_refine: Callable, on_switch: Callable = Callable(), subtab: String = "relics") -> Control:
 	var logic = Game.logic
-	var parts: Array = _scroll_root("TRÉSORS DES GARDIENS", "Reliques", "Chaque gardien veille sur une relique. Affine-les avec des cristaux pour renforcer tous tes gains.", C_VIOLET)
+	var parts: Array = _scroll_root("TRÉSORS DES GARDIENS", "Reliques", "Affine tes reliques avec des cristaux pour renforcer tous tes gains.", C_VIOLET)
 	var scroll: ScrollContainer = parts[0]
 	var v: VBoxContainer = parts[1]
-	v.add_child(_subtab_row([["relics", "Reliques"], ["collection", "Collection"]], subtab, on_switch))
+	v.add_child(_subtab_row([["relics", "Reliques"], ["collection", "Codex"]], subtab, on_switch))
 	if subtab == "collection":
 		v.add_child(_build_collection(state))
 		return scroll
@@ -247,9 +285,8 @@ static func build_relics(state: Dictionary, on_refine: Callable, on_switch: Call
 	var sinfo := UiKit.make_col(8)
 	sinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	srow.add_child(sinfo)
-	sinfo.add_child(UiKit.make_label("Collection", 36, C_TEXT, "bold"))
 	sinfo.add_child(UiKit.make_bar(float(owned), float(GameData.RELICS.size()), C_GOLD, 16.0))
-	sinfo.add_child(UiKit.make_label("%d / %d reliques découvertes" % [owned, GameData.RELICS.size()], 28, C_MUTED, "semi"))
+	sinfo.add_child(UiKit.make_label("%d / %d reliques découvertes" % [owned, GameData.RELICS.size()], 30, C_TEXT, "bold"))
 	var crystals_col := UiKit.make_col(2)
 	crystals_col.custom_minimum_size.x = 160.0
 	crystals_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -265,7 +302,6 @@ static func build_relics(state: Dictionary, on_refine: Callable, on_switch: Call
 	crow.add_child(cval)
 	v.add_child(summary)
 
-	v.add_child(_section_title("COLLECTION"))
 	for def in GameData.RELICS:
 		var id := String(def.id)
 		var col := Color(String(def.color))
@@ -292,8 +328,8 @@ static func build_relics(state: Dictionary, on_refine: Callable, on_switch: Call
 		if is_owned:
 			head.add_child(UiKit.make_pill("Niv. %d / %d" % [lvl, GameData.RELIC_MAX_LEVEL], col, 26))
 			info.add_child(_tier_pips(lvl, col, 10.0, GameData.RELIC_MAX_LEVEL))
-		info.add_child(UiKit.make_label(String(def.desc), 29, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 		if is_owned:
+			info.add_child(UiKit.make_label(String(def.desc), 29, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 			info.add_child(UiKit.make_label("Bonus actuel : " + GameData.relic_bonus_text(id, lvl), 31, col.lightened(0.28), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 			if lvl < GameData.RELIC_MAX_LEVEL:
 				info.add_child(UiKit.make_label("Prochain niveau : " + GameData.relic_bonus_text(id, lvl + 1), 28, C_MUTED, "semi"))
@@ -322,8 +358,6 @@ static func build_relics(state: Dictionary, on_refine: Callable, on_switch: Call
 			lock_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 			action.add_child(lock_pill)
 		v.add_child(card)
-
-	v.add_child(_tip_card("crown", "Les gardiens apparaissent tous les 10 filons. Le premier gardien de chaque sanctuaire offre toujours sa relique ; ensuite, retente ta chance !", C_VIOLET))
 	return scroll
 
 
@@ -437,7 +471,7 @@ static func _machine_preview(state: Dictionary, id: String) -> String:
 
 static func build_empire(state: Dictionary, subtab: String, on_machine: Callable, on_tech: Callable, on_switch: Callable, on_eternal: Callable = Callable(), on_machine_mode: Callable = Callable(), on_install_module: Callable = Callable(), on_refine: Callable = Callable(), on_buy_spec: Callable = Callable(), on_respec: Callable = Callable()) -> Control:
 	var logic = Game.logic
-	var parts: Array = _scroll_root("EMPIRE MINIER", "Empire", "Construis, étudie et alimente ton empire : bâtis une machine qui produit même quand tu poses le pic.", C_VIOLET)
+	var parts: Array = _scroll_root("EMPIRE MINIER", "Empire", "Construis des machines qui produisent même quand tu ne frappes pas.", C_VIOLET)
 	var scroll: ScrollContainer = parts[0]
 	var v: VBoxContainer = parts[1]
 	var stats := UiKit.make_row(12)
@@ -447,8 +481,11 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 	v.add_child(stats)
 	var eff := int(round(logic.power_efficiency(state) * 100.0))
 	var eff_col := C_GREEN if eff >= 99 else (C_GOLD if eff >= 70 else C_CORAL)
-	v.add_child(UiKit.make_label("Efficacité des machines : %d %%  •  hors-ligne : %s éclats/s (plafond %d h)" % [eff, GameData.format_decimal(logic.offline_sps(state), 2), int(round(float(logic.offline_cap_seconds(state)) / 3600.0))], 28, eff_col if eff < 99 else C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
-	v.add_child(_subtab_row([["machines", "Installations"], ["techs", "Technologies"], ["atelier", "Atelier"], ["eternity", "Éternité"]], subtab, on_switch))
+	v.add_child(UiKit.make_label("Efficacité : %d %%  •  hors-ligne : %s éclats/s (max %d h)" % [eff, GameData.format_decimal(logic.offline_sps(state), 2), int(round(float(logic.offline_cap_seconds(state)) / 3600.0))], 28, eff_col if eff < 99 else C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var subtabs: Array = empire_subtabs(state)
+	if not _has_subtab(subtabs, subtab):
+		subtab = "machines"
+	v.add_child(_subtab_row(subtabs, subtab, on_switch))
 	if subtab == "machines":
 		v.add_child(_section_title("INSTALLATIONS"))
 		for def in GameData.MACHINES:
@@ -474,7 +511,9 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 			name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			head.add_child(name_l)
 			head.add_child(UiKit.make_pill("Niv. %d" % lvl, col, 26))
-			info.add_child(UiKit.make_label(String(def.desc), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+			if lvl == 0:
+				# Description utile à la découverte ; une fois construite, l'aperçu chiffré suffit.
+				info.add_child(UiKit.make_label(String(def.desc), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 			info.add_child(UiKit.make_label(_machine_preview(state, id), 28, col.lightened(0.24), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 			var cur_mode_id: String = logic.machine_mode(state, id)
 			var cur_mode: Dictionary = GameData.machine_mode_def(id, cur_mode_id)
@@ -487,38 +526,37 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 			action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			row.add_child(action)
 			action.add_child(_cost_row("shard", GameData.format_number(cost), C_TEAL, affordable))
-			var btn := UiKit.make_button("Construire", "primary" if affordable else "secondary", 214.0, 32, UiKit.TOUCH_MIN)
-			btn.accessibility_name = String(def.name)
+			var build_label := "Construire" if lvl == 0 else "Améliorer"
+			var btn := UiKit.make_button(build_label, "primary" if affordable else "secondary", 214.0, 32, UiKit.TOUCH_MIN)
+			btn.accessibility_name = "%s %s" % [build_label, String(def.name)]
 			btn.disabled = not affordable
 			btn.pressed.connect(on_machine.bind(id))
 			action.add_child(btn)
-			var mode_btn := UiKit.make_button("Mode : %s" % String(cur_mode.get("name", "—")), "secondary", 214.0, 28, UiKit.TOUCH_MIN)
-			mode_btn.accessibility_name = "Mode de %s" % String(def.name)
-			mode_btn.accessibility_description = String(cur_mode.get("desc", ""))
-			mode_btn.set_meta("focus_id", "mode_%s" % id)
-			mode_btn.disabled = lvl <= 0
-			if on_machine_mode.is_valid():
-				mode_btn.pressed.connect(on_machine_mode.bind(id))
-			action.add_child(mode_btn)
+			if lvl > 0:
+				var mode_btn := UiKit.make_button("Mode : %s" % String(cur_mode.get("name", "—")), "secondary", 214.0, 28, UiKit.TOUCH_MIN)
+				mode_btn.accessibility_name = "Mode de %s" % String(def.name)
+				mode_btn.accessibility_description = String(cur_mode.get("desc", ""))
+				mode_btn.set_meta("focus_id", "mode_%s" % id)
+				if on_machine_mode.is_valid():
+					mode_btn.pressed.connect(on_machine_mode.bind(id))
+				action.add_child(mode_btn)
 			if logic.machine_has_module(state, id):
 				var mp := UiKit.make_pill("Module installé", C_GREEN, 26)
 				mp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 				action.add_child(mp)
-			else:
+			elif lvl > 0 and int(state.get("module_kits", 0)) > 0:
+				# Bouton affiché uniquement quand un module est réellement installable.
 				var kits := int(state.get("module_kits", 0))
 				var mod_btn := UiKit.make_button("Installer module (%d)" % kits, "secondary", 214.0, 28, UiKit.TOUCH_MIN)
 				mod_btn.accessibility_name = "Installer un module sur %s" % String(def.name)
 				mod_btn.set_meta("focus_id", "module_%s" % id)
-				mod_btn.disabled = lvl <= 0 or kits <= 0
 				if on_install_module.is_valid():
 					mod_btn.pressed.connect(on_install_module.bind(id))
 				action.add_child(mod_btn)
 			v.add_child(card)
-		v.add_child(_section_title("BILAN ÉNERGÉTIQUE"))
 		var bd: Array = logic.power_breakdown(state)
-		if bd.is_empty():
-			v.add_child(_tip_card("bolt", "Aucune machine active. Construis une installation pour voir sa consommation détaillée ici.", C_GOLD))
-		else:
+		if not bd.is_empty():
+			v.add_child(_section_title("BILAN ÉNERGÉTIQUE"))
 			var bcard := UiKit.make_panel(UiKit.card_box(22, 14))
 			var bcol := UiKit.make_col(6)
 			bcard.add_child(bcol)
@@ -529,7 +567,8 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 			var status := "Manque d'énergie : les machines tournent à %d %% de leur puissance." % eff if eff < 99 else "Toutes les machines sont alimentées à 100 %%."
 			bcol.add_child(UiKit.make_label(status, 27, eff_col, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 			v.add_child(bcard)
-		v.add_child(_tip_card("bolt", "Chaque installation consomme de l'énergie. Ajoute des centrales, choisis le mode Rendement ou installe des modules pour éviter le ralenti (minimum 35 %).", C_GOLD))
+			if eff < 99:
+				v.add_child(UiKit.make_label("Ajoute des centrales ou choisis le mode Rendement pour relever l'efficacité.", 27, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 	elif subtab == "techs":
 		for branch in GameData.TECH_BRANCHES:
 			var branch_id := String(branch.id)
@@ -604,7 +643,7 @@ static func _recipe_out_label(out: String) -> String:
 static func _append_atelier_section(v: VBoxContainer, state: Dictionary, on_refine: Callable) -> void:
 	var logic = Game.logic
 	v.add_child(_section_title("STOCK DE MINERAIS", C_TEAL.lightened(0.15)))
-	v.add_child(UiKit.make_label("Le Codex garde tes découvertes ; le stock est consommé par les recettes. Total disponible : %s minerais." % GameData.format_number(logic.ore_stock_total(state)), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	v.add_child(UiKit.make_label("Stock consommé par les recettes : %s minerais. Le Codex garde tes découvertes." % GameData.format_number(logic.ore_stock_total(state)), 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 	for row_i in 2:
 		var st_row := UiKit.make_row(12)
 		v.add_child(st_row)
@@ -616,7 +655,7 @@ static func _append_atelier_section(v: VBoxContainer, state: Dictionary, on_refi
 			st_row.add_child(_mini_stat(String(cat.name), GameData.format_number(logic.ore_category_stock(state, String(cat.id))), Color(String(cat.color))))
 	v.add_child(UiKit.make_label("Kits de modules disponibles : %d  •  Recettes réalisées : %s" % [int(state.get("module_kits", 0)), GameData.format_number(int(state.get("stats", {}).get("ores_refined", 0)))], 28, C_GOLD_SOFT, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
 	v.add_child(_section_title("RECETTES DE RAFFINAGE"))
-	v.add_child(UiKit.make_label("Chaque recette transforme des catégories de minerais en ressources utiles. Le stock sert aussi aux modules : à toi de choisir tes arbitrages.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	v.add_child(UiKit.make_label("Transforme tes minerais en ressources utiles. Le stock sert aussi aux modules.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 	for def in GameData.REFINERY_RECIPES:
 		var id := String(def.id)
 		var col := Color(String(def.color))
@@ -670,7 +709,6 @@ static func _append_atelier_section(v: VBoxContainer, state: Dictionary, on_refi
 			btn.pressed.connect(on_refine.bind(id))
 		action.add_child(btn)
 		v.add_child(card)
-	v.add_child(_tip_card("refinery", "Arbitrage : les minerais peuvent être fondus en éclats, gardés pour une autre recette ou assemblés en modules. La doctrine de l'Alchimiste améliore rendement et coûts.", C_TEAL))
 
 
 # ---------------------------------------------------------------------------
@@ -680,7 +718,7 @@ static func _append_atelier_section(v: VBoxContainer, state: Dictionary, on_refi
 static func _append_doctrines_section(v: VBoxContainer, state: Dictionary, on_doctrine: Callable) -> void:
 	var logic = Game.logic
 	v.add_child(_section_title("DOCTRINES DE L'EMPIRE", C_GOLD_SOFT))
-	v.add_child(UiKit.make_label("La doctrine s'applique pendant toute l'ère. Choisis-la pour le prochain cycle : avant la première Renaissance, elle s'applique tout de suite. Chaque doctrine a un bonus et une contrepartie.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	v.add_child(UiKit.make_label("La doctrine s'applique pour toute l'ère : choisis-la pour le prochain cycle, ou tout de suite avant ta première Renaissance.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 	var active: Dictionary = logic.active_doctrine(state)
 	var next_def: Dictionary = logic.next_doctrine_def(state)
 	var active_txt := String(active.get("name", "Cycle neutre (aucune doctrine)"))
@@ -734,12 +772,28 @@ static func _append_doctrines_section(v: VBoxContainer, state: Dictionary, on_do
 		v.add_child(none_btn)
 
 
-static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable, on_seal: Callable = Callable(), on_stardust_well: Callable = Callable(), on_assisted_toggle: Callable = Callable(), on_assisted_threshold: Callable = Callable(), on_assisted_confirm: Callable = Callable(), on_doctrine: Callable = Callable()) -> Control:
-	var logic = Game.logic
-	var parts: Array = _scroll_root("BOUCLE ÉTERNELLE", "Constellation", "Renaissance : repars du Sanctuaire de l'Aube avec des bénédictions qui rendent chaque ère plus rapide.", C_GOLD)
+static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable, on_seal: Callable = Callable(), on_stardust_well: Callable = Callable(), on_assisted_toggle: Callable = Callable(), on_assisted_threshold: Callable = Callable(), on_assisted_confirm: Callable = Callable(), on_doctrine: Callable = Callable(), subtab: String = "renaissance", on_switch: Callable = Callable()) -> Control:
+	var parts: Array = _scroll_root("BOUCLE ÉTERNELLE", "Étoiles", "Renaissance, doctrines, constellations et sceaux : choisis ta voie.", C_GOLD)
 	var scroll: ScrollContainer = parts[0]
 	var v: VBoxContainer = parts[1]
+	var tabs: Array = [["renaissance", "Renaissance"], ["doctrines", "Doctrines"], ["constellations", "Constellations"], ["seals", "Sceaux"]]
+	if not _has_subtab(tabs, subtab):
+		subtab = "renaissance"
+	v.add_child(_subtab_row(tabs, subtab, on_switch))
+	match subtab:
+		"doctrines":
+			_append_doctrines_section(v, state, on_doctrine)
+		"constellations":
+			_append_constellations_section(v, state, on_constellation)
+		"seals":
+			_append_seals_section(v, state, on_seal, on_stardust_well)
+		_:
+			_append_renaissance_section(v, state, on_prestige, on_assisted_toggle, on_assisted_threshold, on_assisted_confirm)
+	return scroll
 
+
+static func _append_renaissance_section(v: VBoxContainer, state: Dictionary, on_prestige: Callable, on_assisted_toggle: Callable, on_assisted_threshold: Callable, on_assisted_confirm: Callable) -> void:
+	var logic = Game.logic
 	var run := int(state.run_shards_earned)
 	var threshold: int = logic.prestige_threshold(state)
 	var can_p: bool = logic.can_prestige(state)
@@ -757,7 +811,7 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 	hinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(hinfo)
 	hinfo.add_child(UiKit.make_label("Renaissance", 42, C_GOLD_SOFT, "bold"))
-	hinfo.add_child(UiKit.make_label("Réinitialise éclats, améliorations et sanctuaires. Tu gardes cristaux, reliques, exploits et poussière stellaire, ainsi que machines, technologies, noyaux, codex et sceaux.", 29, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	hinfo.add_child(UiKit.make_label("Repars du Sanctuaire de l'Aube avec de la poussière stellaire. Tu gardes cristaux, poussière stellaire, reliques, machines, technologies, Noyaux, codex et sceaux ; les éclats de l'ère repartent de zéro.", 29, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 	var bar := UiKit.make_bar(float(mini(run, threshold)), float(threshold), C_GOLD, 20.0)
 	col.add_child(bar)
 	var prow := UiKit.make_row(12)
@@ -774,98 +828,84 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 	col.add_child(pbtn)
 	v.add_child(card)
 
-	var dust_row := UiKit.make_row(12)
-	dust_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	var dust_pill := UiKit.make_pill("Poussière stellaire : %s" % GameData.format_number(int(state.stardust)), C_GOLD, 30)
-	dust_row.add_child(dust_pill)
-	v.add_child(dust_row)
+	if logic.assisted_prestige_unlocked(state):
+		_append_assisted_section(v, state, on_assisted_toggle, on_assisted_threshold, on_assisted_confirm)
 
-	_append_doctrines_section(v, state, on_doctrine)
+	v.add_child(_section_title("BILAN DE L'ÈRE"))
+	var stats := UiKit.make_row(14)
+	stats.add_child(_mini_stat("Renaissances", str(int(state.stats.prestiges)), C_GOLD))
+	stats.add_child(_mini_stat("Meilleure ère", GameData.format_number(int(state.stats.best_run_shards)), C_TEAL))
+	stats.add_child(_mini_stat("Poussière totale", GameData.format_number(int(state.stats.stardust_earned)), C_VIOLET))
+	v.add_child(stats)
 
+
+static func _append_assisted_section(v: VBoxContainer, state: Dictionary, on_assisted_toggle: Callable, on_assisted_threshold: Callable, on_assisted_confirm: Callable) -> void:
+	var logic = Game.logic
 	v.add_child(_section_title("RENAISSANCE ASSISTÉE"))
-	var a_unlocked: bool = logic.assisted_prestige_unlocked(state)
 	var acard := UiKit.make_panel(UiKit.card_box(24, 18))
 	var acol := UiKit.make_col(12)
 	acard.add_child(acol)
-	var arow := UiKit.make_row(18)
-	arow.alignment = BoxContainer.ALIGNMENT_CENTER
-	acol.add_child(arow)
-	var abadge := UiKit.make_badge("sun" if a_unlocked else "lock", C_GOLD if a_unlocked else Color(0.55, 0.62, 0.78), 76.0)
-	abadge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	arow.add_child(abadge)
-	var ainfo := UiKit.make_col(4)
-	arow.add_child(ainfo)
-	var ahead := UiKit.make_row(10)
-	ainfo.add_child(ahead)
+	var a_enabled: bool = logic.assisted_prestige_enabled(state)
+	var a_pct: int = logic.assisted_prestige_threshold_pct(state)
+	var a_target: int = logic.assisted_prestige_target(state)
+	var a_confirm: bool = logic.assisted_prestige_confirm(state)
+	var a_ready: bool = logic.assisted_prestige_ready(state)
+	var ahead := UiKit.make_row(12)
+	acol.add_child(ahead)
 	var aname := UiKit.make_label("Renaissance assistée", 36, C_TEXT, "bold")
 	aname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ahead.add_child(aname)
-	if not a_unlocked:
-		ainfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var alock := UiKit.make_pill("Verrouillée", Color(0.58, 0.65, 0.8), 26)
-		ahead.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		ahead.add_child(alock)
-		var a_unlock_hint := UiKit.make_label("Débloquée par la constellation Boucle maîtrisée (Bénédictions éternelles) : règle le seuil de relance et confirme d'un geste.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true)
-		ainfo.add_child(a_unlock_hint)
-		a_unlock_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	else:
-		var a_enabled: bool = logic.assisted_prestige_enabled(state)
-		var a_pct: int = logic.assisted_prestige_threshold_pct(state)
-		var a_target: int = logic.assisted_prestige_target(state)
-		var a_confirm: bool = logic.assisted_prestige_confirm(state)
-		var a_ready: bool = logic.assisted_prestige_ready(state)
-		ainfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		ahead.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		ahead.add_child(UiKit.make_pill("Activée" if a_enabled else "Désactivée", C_GREEN if a_enabled else C_MUTED, 26))
-		var a_seuil := UiKit.make_label("Seuil : %d %% du seuil de Renaissance, soit %s éclats." % [a_pct, GameData.format_number(a_target)], 29, C_GOLD.lightened(0.2), "semi", HORIZONTAL_ALIGNMENT_LEFT, true)
-		ainfo.add_child(a_seuil)
-		var a_mode := "Confirmation demandée avant chaque relance." if a_confirm else "Relance automatique dès que le seuil est atteint."
-		if not a_enabled:
-			a_mode = "Option désactivée : la Renaissance reste manuelle."
-		var a_mode_lbl := UiKit.make_label(a_mode, 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true)
-		ainfo.add_child(a_mode_lbl)
-		if a_ready:
-			var a_ready_lbl := UiKit.make_label("Seuil atteint : prêt à renaître." if a_confirm else "Seuil atteint : relance en cours.", 28, C_GREEN, "semi", HORIZONTAL_ALIGNMENT_LEFT, true)
-			ainfo.add_child(a_ready_lbl)
-		var ctrl := UiKit.make_row(12)
-		acol.add_child(ctrl)
-		var minus_btn := UiKit.make_button("−", "secondary", UiKit.TOUCH_MIN, 30, UiKit.TOUCH_MIN)
-		minus_btn.accessibility_name = "Baisser le seuil de Renaissance assistée"
-		minus_btn.set_meta("focus_id", "assisted_minus")
-		minus_btn.disabled = a_pct <= int(GameData.ASSISTED_PRESTIGE_MIN_PCT)
-		if on_assisted_threshold.is_valid():
-			minus_btn.pressed.connect(on_assisted_threshold.bind(-1))
-		ctrl.add_child(minus_btn)
-		var plbl := UiKit.make_label("Seuil : %d %%" % a_pct, 30, C_GOLD.lightened(0.2), "semi", HORIZONTAL_ALIGNMENT_CENTER)
-		plbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		ctrl.add_child(plbl)
-		var plus_btn := UiKit.make_button("+", "secondary", UiKit.TOUCH_MIN, 30, UiKit.TOUCH_MIN)
-		plus_btn.accessibility_name = "Monter le seuil de Renaissance assistée"
-		plus_btn.set_meta("focus_id", "assisted_plus")
-		plus_btn.disabled = a_pct >= int(GameData.ASSISTED_PRESTIGE_MAX_PCT)
-		if on_assisted_threshold.is_valid():
-			plus_btn.pressed.connect(on_assisted_threshold.bind(1))
-		ctrl.add_child(plus_btn)
-		var arow2 := UiKit.make_row(12)
-		acol.add_child(arow2)
-		var toggle_btn := UiKit.make_button("Assistance : Activée" if a_enabled else "Assistance : Désactivée", "primary" if a_enabled else "secondary", 0.0, 32, UiKit.TOUCH_MIN)
-		toggle_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		toggle_btn.accessibility_name = "Renaissance assistée"
-		toggle_btn.accessibility_description = "Option activée." if a_enabled else "Option désactivée."
-		toggle_btn.set_meta("focus_id", "assisted_toggle")
-		if on_assisted_toggle.is_valid():
-			toggle_btn.pressed.connect(on_assisted_toggle)
-		arow2.add_child(toggle_btn)
-		var confirm_btn := UiKit.make_button("Confirmation : Activée" if a_confirm else "Confirmation : Désactivée", "primary" if a_confirm else "secondary", 0.0, 32, UiKit.TOUCH_MIN)
-		confirm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		confirm_btn.accessibility_name = "Confirmation avant la Renaissance assistée"
-		confirm_btn.accessibility_description = "Confirmation demandée." if a_confirm else "Relance automatique sans confirmation."
-		confirm_btn.set_meta("focus_id", "assisted_confirm")
-		if on_assisted_confirm.is_valid():
-			confirm_btn.pressed.connect(on_assisted_confirm)
-		arow2.add_child(confirm_btn)
+	ahead.add_child(UiKit.make_pill("Activée" if a_enabled else "Désactivée", C_GREEN if a_enabled else C_MUTED, 26))
+	var a_seuil := UiKit.make_label("Seuil : %d %% du seuil de Renaissance, soit %s éclats." % [a_pct, GameData.format_number(a_target)], 29, C_GOLD.lightened(0.2), "semi", HORIZONTAL_ALIGNMENT_LEFT, true)
+	acol.add_child(a_seuil)
+	var a_mode := "Confirmation demandée avant chaque relance." if a_confirm else "Relance automatique dès que le seuil est atteint."
+	if not a_enabled:
+		a_mode = "Option désactivée : la Renaissance reste manuelle."
+	acol.add_child(UiKit.make_label(a_mode, 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	if a_ready:
+		acol.add_child(UiKit.make_label("Seuil atteint : prêt à renaître." if a_confirm else "Seuil atteint : relance en cours.", 28, C_GREEN, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var ctrl := UiKit.make_row(12)
+	acol.add_child(ctrl)
+	var minus_btn := UiKit.make_button("−", "secondary", UiKit.TOUCH_MIN, 30, UiKit.TOUCH_MIN)
+	minus_btn.accessibility_name = "Baisser le seuil de Renaissance assistée"
+	minus_btn.set_meta("focus_id", "assisted_minus")
+	minus_btn.disabled = a_pct <= int(GameData.ASSISTED_PRESTIGE_MIN_PCT)
+	if on_assisted_threshold.is_valid():
+		minus_btn.pressed.connect(on_assisted_threshold.bind(-1))
+	ctrl.add_child(minus_btn)
+	var plbl := UiKit.make_label("Seuil : %d %%" % a_pct, 30, C_GOLD.lightened(0.2), "semi", HORIZONTAL_ALIGNMENT_CENTER)
+	plbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ctrl.add_child(plbl)
+	var plus_btn := UiKit.make_button("+", "secondary", UiKit.TOUCH_MIN, 30, UiKit.TOUCH_MIN)
+	plus_btn.accessibility_name = "Monter le seuil de Renaissance assistée"
+	plus_btn.set_meta("focus_id", "assisted_plus")
+	plus_btn.disabled = a_pct >= int(GameData.ASSISTED_PRESTIGE_MAX_PCT)
+	if on_assisted_threshold.is_valid():
+		plus_btn.pressed.connect(on_assisted_threshold.bind(1))
+	ctrl.add_child(plus_btn)
+	var arow2 := UiKit.make_row(12)
+	acol.add_child(arow2)
+	var toggle_btn := UiKit.make_button("Assistance : Activée" if a_enabled else "Assistance : Désactivée", "primary" if a_enabled else "secondary", 0.0, 32, UiKit.TOUCH_MIN)
+	toggle_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	toggle_btn.accessibility_name = "Renaissance assistée"
+	toggle_btn.accessibility_description = "Option activée." if a_enabled else "Option désactivée."
+	toggle_btn.set_meta("focus_id", "assisted_toggle")
+	if on_assisted_toggle.is_valid():
+		toggle_btn.pressed.connect(on_assisted_toggle)
+	arow2.add_child(toggle_btn)
+	var confirm_btn := UiKit.make_button("Confirmation : Activée" if a_confirm else "Confirmation : Désactivée", "primary" if a_confirm else "secondary", 0.0, 32, UiKit.TOUCH_MIN)
+	confirm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	confirm_btn.accessibility_name = "Confirmation avant la Renaissance assistée"
+	confirm_btn.accessibility_description = "Confirmation demandée." if a_confirm else "Relance automatique sans confirmation."
+	confirm_btn.set_meta("focus_id", "assisted_confirm")
+	if on_assisted_confirm.is_valid():
+		confirm_btn.pressed.connect(on_assisted_confirm)
+	arow2.add_child(confirm_btn)
 	v.add_child(acard)
 
+
+static func _append_constellations_section(v: VBoxContainer, state: Dictionary, on_constellation: Callable) -> void:
+	var logic = Game.logic
 	v.add_child(_section_title("BÉNÉDICTIONS ÉTERNELLES"))
 	for def in GameData.CONSTELLATIONS:
 		var id := String(def.id)
@@ -910,8 +950,11 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 			action.add_child(b)
 		v.add_child(ccard)
 
+
+static func _append_seals_section(v: VBoxContainer, state: Dictionary, on_seal: Callable, on_stardust_well: Callable) -> void:
+	var logic = Game.logic
 	v.add_child(_section_title("SCEAUX D'ÉTERNITÉ"))
-	v.add_child(UiKit.make_label("Dépense ta poussière stellaire dans des voies permanentes qui changent vraiment ta façon de renaître.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	v.add_child(UiKit.make_label("Des voies permanentes qui changent ta façon de renaître.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 	for def in GameData.SEALS:
 		var sid := String(def.id)
 		var scol := Color(String(def.color))
@@ -957,10 +1000,11 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 				sbtn.pressed.connect(on_seal.bind(sid))
 			saction.add_child(sbtn)
 		v.add_child(scard)
-
+	if not logic.stardust_well_unlocked(state):
+		# Le puits reste masqué tant que les constellations et les sceaux ne sont pas terminés.
+		return
 	v.add_child(_section_title("PUITS DE POUSSIÈRE STELLAIRE"))
-	v.add_child(UiKit.make_label("Un puits répétable réservé aux joueurs qui ont terminé toutes les constellations et tous les sceaux.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-	var w_unlocked: bool = logic.stardust_well_unlocked(state)
+	v.add_child(UiKit.make_label("Transforme ta poussière stellaire en excès en bonus permanent de Renaissance.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 	var w_lvl: int = logic.stardust_well_level(state)
 	var w_info: Dictionary = logic.stardust_well_cost_info(state)
 	var w_maxed := bool(w_info.maxed)
@@ -970,7 +1014,7 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 	var wrow := UiKit.make_row(18)
 	wrow.alignment = BoxContainer.ALIGNMENT_CENTER
 	wcard.add_child(wrow)
-	var wbadge := UiKit.make_badge("star", C_GOLD if w_unlocked else Color(0.55, 0.62, 0.78), 84.0)
+	var wbadge := UiKit.make_badge("star", C_GOLD, 84.0)
 	wbadge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	wrow.add_child(wbadge)
 	var winfo := UiKit.make_col(5)
@@ -982,39 +1026,27 @@ static func build_stars(state: Dictionary, on_constellation: Callable, on_presti
 	var wname := UiKit.make_label("Puits stellaire", 38, C_TEXT, "bold")
 	wname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	whead.add_child(wname)
-	if not w_unlocked:
-		whead.add_child(UiKit.make_pill("Verrouillé", Color(0.58, 0.65, 0.8), 26))
-		winfo.add_child(UiKit.make_label("Puits verrouillé : termine toutes les constellations et tous les sceaux pour l'ouvrir.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	whead.add_child(UiKit.make_pill("Niv. %d / %d" % [w_lvl, GameData.STARDUST_WELL_MAX_LEVEL], C_GOLD if not w_maxed else C_GREEN, 26))
+	winfo.add_child(UiKit.make_label("Bonus permanent : poussière stellaire gagnée à la Renaissance ×%s." % GameData.format_decimal(w_mult, 2), 30, C_GOLD.lightened(0.25), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var wpct := GameData.format_decimal(float(GameData.STARDUST_WELL_BONUS_PER_LEVEL) * 100.0, 1)
+	winfo.add_child(UiKit.make_label("Chaque niveau ajoute %s %% au bonus." % wpct, 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	var waction := UiKit.make_col(6)
+	waction.custom_minimum_size.x = 236.0
+	waction.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	wrow.add_child(waction)
+	if w_maxed:
+		var wp := UiKit.make_pill("Niveau max", C_GREEN, 26)
+		wp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		waction.add_child(wp)
 	else:
-		whead.add_child(UiKit.make_pill("Niv. %d / %d" % [w_lvl, GameData.STARDUST_WELL_MAX_LEVEL], C_GOLD if not w_maxed else C_GREEN, 26))
-		winfo.add_child(UiKit.make_label("Bonus permanent : poussière stellaire gagnée à la Renaissance ×%s." % GameData.format_decimal(w_mult, 2), 30, C_GOLD.lightened(0.25), "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
-		var wpct := GameData.format_decimal(float(GameData.STARDUST_WELL_BONUS_PER_LEVEL) * 100.0, 1)
-		winfo.add_child(UiKit.make_label("Chaque niveau suivant ajoute %s %% et coûte plus cher. Le puits absorbe ta poussière stellaire en excès." % wpct, 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-		var waction := UiKit.make_col(6)
-		waction.custom_minimum_size.x = 236.0
-		waction.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		wrow.add_child(waction)
-		if w_maxed:
-			var wp := UiKit.make_pill("Niveau max", C_GREEN, 26)
-			wp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-			waction.add_child(wp)
-		else:
-			waction.add_child(_cost_row("star", "%s poussière" % GameData.format_number(int(w_info.cost)), C_GOLD, int(state.stardust) >= int(w_info.cost)))
-			var wbtn := UiKit.make_button("Puiser", "primary" if w_can else "secondary", 236.0, 32, UiKit.TOUCH_MIN)
-			wbtn.accessibility_name = "Puits de poussière stellaire"
-			wbtn.disabled = not w_can
-			if on_stardust_well.is_valid():
-				wbtn.pressed.connect(on_stardust_well)
-			waction.add_child(wbtn)
+		waction.add_child(_cost_row("star", "%s poussière" % GameData.format_number(int(w_info.cost)), C_GOLD, int(state.stardust) >= int(w_info.cost)))
+		var wbtn := UiKit.make_button("Puiser", "primary" if w_can else "secondary", 236.0, 32, UiKit.TOUCH_MIN)
+		wbtn.accessibility_name = "Puits de poussière stellaire"
+		wbtn.disabled = not w_can
+		if on_stardust_well.is_valid():
+			wbtn.pressed.connect(on_stardust_well)
+		waction.add_child(wbtn)
 	v.add_child(wcard)
-
-	v.add_child(_section_title("BILAN DE L'ÈRE"))
-	var stats := UiKit.make_row(14)
-	stats.add_child(_mini_stat("Renaissances", str(int(state.stats.prestiges)), C_GOLD))
-	stats.add_child(_mini_stat("Meilleure ère", GameData.format_number(int(state.stats.best_run_shards)), C_TEAL))
-	stats.add_child(_mini_stat("Poussière totale", GameData.format_number(int(state.stats.stardust_earned)), C_VIOLET))
-	v.add_child(stats)
-	return scroll
 
 
 # ---------------------------------------------------------------------------
@@ -1068,7 +1100,6 @@ static func _append_dashboard_section(v: VBoxContainer, state: Dictionary) -> vo
 	v.add_child(row3)
 	row3.add_child(_mini_stat("Maîtrise", "%d / %d" % [logic.total_mastery_tiers(state), GameData.BIOMES.size() * GameData.BIOME_MASTERY_MAX_TIER], C_GOLD))
 	row3.add_child(_mini_stat("Défis éternels", str(logic.eternal_challenges_done(state)) if logic.challenges_unlocked(state) else "—", C_CORAL))
-	v.add_child(_tip_card("info", "Prochaine étape : " + logic.recommended_action(state), C_GOLD))
 
 
 static func _exp_reward_summary(rw: Dictionary) -> String:
@@ -1365,14 +1396,8 @@ static func _append_contracts_section(v: VBoxContainer, state: Dictionary, on_se
 		v.add_child(UiKit.make_label("Contrats à venir : " + " · ".join(locked_names), 25, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 
 
-static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable(), on_claim_challenge: Callable = Callable(), on_expedition_open: Callable = Callable(), on_start_eternal: Callable = Callable(), on_claim_eternal: Callable = Callable(), on_abandon_eternal: Callable = Callable(), on_set_contract: Callable = Callable(), on_claim_contract: Callable = Callable()) -> Control:
+static func _append_today_sections(v: VBoxContainer, state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, today: String, yesterday: String) -> void:
 	var logic = Game.logic
-	var parts: Array = _scroll_root("DÉFIS DE L'AUBE", "Défis", "Des objectifs quotidiens, un rituel et des exploits pour transformer chaque session en récompense.", C_TEAL)
-	var scroll: ScrollContainer = parts[0]
-	var v: VBoxContainer = parts[1]
-
-	_append_dashboard_section(v, state)
-
 	# Rituel du jour.
 	var preview: Dictionary = logic.blessing_preview(state, today, yesterday)
 	var claimable := bool(preview.claimable)
@@ -1461,19 +1486,24 @@ static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_b
 		qaction.add_child(qbtn)
 		v.add_child(qcard)
 
-	_append_contracts_section(v, state, on_set_contract, on_claim_contract)
-	_append_expeditions_section(v, state, on_expedition_open)
-	_append_rendement_section(v, state, on_claim_challenge)
-	_append_eternal_challenges_section(v, state, on_start_eternal, on_claim_eternal, on_abandon_eternal)
 
-	# Chroniques de l'empire : objectifs permanents.
+static func _append_milestones_section(v: VBoxContainer, state: Dictionary, on_claim_milestone: Callable) -> void:
+	var logic = Game.logic
 	var m_done := 0
 	for mdef in GameData.MILESTONES:
 		if bool(state.milestones_claimed.get(String(mdef.id), false)):
 			m_done += 1
 	v.add_child(_section_title("CHRONIQUES DE L'EMPIRE  •  %d / %d" % [m_done, GameData.MILESTONES.size()], C_GOLD_SOFT))
-	v.add_child(UiKit.make_label("Des jalons permanents pour toute la vie de l'empire : exploration, technologies, gardiens légendaires et renaissances.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-	for def in GameData.MILESTONES:
+	v.add_child(UiKit.make_label("Des jalons permanents pour toute la vie de l'empire.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	# Les jalons réclamables d'abord, puis ceux en cours, puis les jalons obtenus.
+	var m_ordered: Array = []
+	for pass_kind in 3:
+		for mdef in GameData.MILESTONES:
+			var claimed_flag := bool(state.milestones_claimed.get(String(mdef.id), false))
+			var claimable_flag: bool = logic.is_milestone_claimable(state, mdef)
+			if (pass_kind == 0 and claimable_flag) or (pass_kind == 1 and not claimed_flag and not claimable_flag) or (pass_kind == 2 and claimed_flag):
+				m_ordered.append(mdef)
+	for def in m_ordered:
 		var mid := String(def.id)
 		var mcol := Color(String(def.color))
 		var m_claimed := bool(state.milestones_claimed.get(mid, false))
@@ -1515,9 +1545,19 @@ static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_b
 		maction.add_child(mbtn)
 		v.add_child(mcard)
 
-	# Exploits.
+
+static func _append_achievements_section(v: VBoxContainer, state: Dictionary, on_claim_achievement: Callable) -> void:
+	var logic = Game.logic
 	v.add_child(_section_title("EXPLOITS"))
-	for def in GameData.ACHIEVEMENTS:
+	# Les exploits réclamables d'abord, puis ceux en cours, puis les exploits obtenus.
+	var a_ordered: Array = []
+	for pass_kind in 3:
+		for adef in GameData.ACHIEVEMENTS:
+			var claimed_flag := bool(state.achievements_claimed.get(String(adef.id), false))
+			var claimable_flag: bool = logic.is_achievement_claimable(state, adef)
+			if (pass_kind == 0 and claimable_flag) or (pass_kind == 1 and not claimed_flag and not claimable_flag) or (pass_kind == 2 and claimed_flag):
+				a_ordered.append(adef)
+	for def in a_ordered:
 		var id := String(def.id)
 		var col := Color(String(def.color))
 		var claimed := bool(state.achievements_claimed.get(id, false))
@@ -1561,6 +1601,32 @@ static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_b
 		abtn.pressed.connect(on_claim_achievement.bind(id))
 		aaction.add_child(abtn)
 		v.add_child(acard)
+
+
+static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable(), on_claim_challenge: Callable = Callable(), on_expedition_open: Callable = Callable(), on_start_eternal: Callable = Callable(), on_claim_eternal: Callable = Callable(), on_abandon_eternal: Callable = Callable(), on_set_contract: Callable = Callable(), on_claim_contract: Callable = Callable(), subtab: String = "today", on_switch: Callable = Callable()) -> Control:
+	var logic = Game.logic
+	var parts: Array = _scroll_root("DÉFIS DE L'AUBE", "Défis", "Ta récompense du jour, tes objectifs et tes activités, sans mélange.", C_TEAL)
+	var scroll: ScrollContainer = parts[0]
+	var v: VBoxContainer = parts[1]
+	var tabs: Array = quests_subtabs(state)
+	if not _has_subtab(tabs, subtab):
+		subtab = "today"
+	v.add_child(_subtab_row(tabs, subtab, on_switch))
+	match subtab:
+		"objectives":
+			if logic.contracts_unlocked(state):
+				_append_contracts_section(v, state, on_set_contract, on_claim_contract)
+			_append_milestones_section(v, state, on_claim_milestone)
+			_append_achievements_section(v, state, on_claim_achievement)
+		"activities":
+			if logic.expeditions_unlocked(state):
+				_append_expeditions_section(v, state, on_expedition_open)
+			_append_eternal_challenges_section(v, state, on_start_eternal, on_claim_eternal, on_abandon_eternal)
+			_append_rendement_section(v, state, on_claim_challenge)
+		"profile":
+			_append_dashboard_section(v, state)
+		_:
+			_append_today_sections(v, state, on_claim_quest, on_claim_blessing, today, yesterday)
 	return scroll
 
 
@@ -1653,10 +1719,9 @@ static func _append_eternal_specs_section(v: VBoxContainer, state: Dictionary, o
 static func _append_eternity_section(v: VBoxContainer, state: Dictionary, on_eternal: Callable, on_buy_spec: Callable = Callable(), on_respec: Callable = Callable()) -> void:
 	var logic = Game.logic
 	v.add_child(_section_title("FORGE PRIMORDIALE", C_VIOLET.lightened(0.2)))
-	v.add_child(UiKit.make_label("Un puits permanent de Noyaux et de Savoir : chaque niveau renforce de 8 % les éclats, le Savoir et les Noyaux produits. Conservé à la Renaissance.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
+	v.add_child(UiKit.make_label("Chaque niveau renforce de 8 % les éclats, le Savoir et les Noyaux produits. Conservé à la Renaissance.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
 	if not logic.eternal_unlocked(state):
-		_append_locked_card(v, "Forge verrouillée", "Grave le sceau de l'Éveil de la Faille pour ouvrir la Faille Primordiale et la Forge primordiale.")
-		v.add_child(_tip_card("moon", "Défis de rendement : Moisson de l'ère (éclats gagnés dans l'ère) puis Cadence hors-ligne (éclats/s automatiques), en paliers répétables, toujours plus exigeants.", C_TEAL))
+		_append_locked_card(v, "Forge verrouillée", "Grave le sceau de l'Éveil de la Faille pour ouvrir la Forge primordiale.")
 		_append_eternal_specs_section(v, state, on_buy_spec, on_respec)
 		return
 	var e_lvl: int = logic.eternal_level(state)
@@ -1701,8 +1766,6 @@ static func _append_eternity_section(v: VBoxContainer, state: Dictionary, on_ete
 			ebtn.pressed.connect(on_eternal)
 		eaction.add_child(ebtn)
 	v.add_child(ecard)
-	v.add_child(_tip_card("core", "Les Noyaux et le Savoir sans emploi se transforment ici en bonus permanent. Les Défis de rendement (onglet Défis) en rapportent à chaque palier.", C_VIOLET))
-	v.add_child(_tip_card("moon", "Défis de rendement : Moisson de l'ère (éclats gagnés dans l'ère) puis Cadence hors-ligne (éclats/s automatiques), en paliers répétables, toujours plus exigeants.", C_TEAL))
 	_append_eternal_specs_section(v, state, on_buy_spec, on_respec)
 
 

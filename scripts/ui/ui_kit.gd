@@ -27,7 +27,8 @@ const TOUCH_MIN := 144.0
 ## Distance minimale du doigt avant qu'un glissement ne devienne un défilement.
 const SCROLL_DEADZONE := 16
 ## Géométrie de base de l'écran de jeu (1080×1920).
-const HUD_HEIGHT := 494.0
+# HUD : titre, 3 monnaies, actions, bandeau de recommandation (cible tactile 48 dp incluse).
+const HUD_HEIGHT := 588.0
 const NAV_HEIGHT := 176.0
 ## Repères de disposition de la scène de minage.
 const MINE_BANNER_BOTTOM := 156.0
