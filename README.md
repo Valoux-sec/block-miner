@@ -44,7 +44,7 @@ Commandes de test (avec la console Godot) :
 # 642 tests de règles (V3 comprise, onboarding progressif, maîtrise par biome et défis éternels à modificateurs), de sauvegarde atomique, de migration v1/v2 → v3, d'Éternité, de puits stellaire, de Renaissance assistée, de cohérence actif/hors-ligne et de rotation du fichier de secours
 godot --headless --path . --script res://scripts/tests/test_logic.gd
 
-# 341 vérifications de l'interface (6 onglets, onboarding progressif, atelier, modes/modules, doctrines, expéditions, spécialisations éternelles, maîtrise par biome, défis éternels, recommandation HUD, Renaissance assistée, modales, accessibilité, audio)
+# 349 vérifications de l'interface (6 onglets, onboarding progressif, atelier, modes/modules, doctrines, expéditions, spécialisations éternelles, maîtrise par biome, défis éternels, recommandation HUD, Renaissance assistée, modales, accessibilité, audio, défilement tactile depuis boutons et cartes)
 godot --headless --path . res://scenes/test_ui.tscn
 
 # 5 vérifications du démarrage réel (musique coupée, puis réactivée)

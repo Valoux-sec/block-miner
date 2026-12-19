@@ -1751,11 +1751,8 @@ func _rebuild_modal() -> void:
 		"biomes":
 			body.add_child(_modal_header("CARTE CÉLESTE", "Sanctuaires & Profondeurs", UiKit.COL_TEAL))
 			body.add_child(UiKit.make_label("Chaque sanctuaire offre un gardien unique et des profondeurs plus dures, plus riches et plus rares. Les blocs blindés résistent aux machines : ton pic reste roi. La maîtrise de chaque sanctuaire est permanente : réclame ses paliers pour des récompenses et un bonus d'éclats et de Savoir.", 30, UiKit.COL_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-			var scroll := ScrollContainer.new()
+			var scroll := UiKit.make_scroll()
 			scroll.custom_minimum_size = Vector2(0, 980)
-			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-			scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-			scroll.follow_focus = true
 			var vs := scroll.get_v_scroll_bar()
 			vs.custom_minimum_size.x = 12.0
 			var list := PanelBuilders.make_biome_list(Game.state, _on_unlock_biome, _on_travel_biome, _on_unlock_depth, _on_travel_depth, _on_claim_mastery)
@@ -1826,11 +1823,8 @@ func _rebuild_modal() -> void:
 			row.add_child(confirm)
 		"expedition":
 			body.add_child(_modal_header("EXPÉDITIONS DE LA FAILLE", "Expédition", UiKit.COL_CORAL))
-			var scroll := ScrollContainer.new()
+			var scroll := UiKit.make_scroll()
 			scroll.custom_minimum_size = Vector2(0, 900)
-			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-			scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-			scroll.follow_focus = true
 			var vs := scroll.get_v_scroll_bar()
 			vs.custom_minimum_size.x = 12.0
 			var list: VBoxContainer = PanelBuilders.build_expedition_content(Game.state, _on_expedition_start, _on_expedition_strike, _on_expedition_buff, _on_expedition_abandon)

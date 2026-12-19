@@ -13,12 +13,8 @@ const C_GREEN := UiKit.COL_GREEN
 
 
 static func _scroll_root(eyebrow: String, title: String, subtitle: String, accent: Color = UiKit.COL_GOLD) -> Array:
-	var scroll := ScrollContainer.new()
+	var scroll := UiKit.make_scroll()
 	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll.follow_focus = true
-	scroll.mouse_filter = Control.MOUSE_FILTER_STOP
 	var vs := scroll.get_v_scroll_bar()
 	vs.custom_minimum_size.x = 12.0
 	var margin := UiKit.make_margin(28, 24, 28, 48)

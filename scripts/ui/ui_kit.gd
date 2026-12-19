@@ -24,6 +24,8 @@ const COL_CARD_HI := Color(0.085, 0.14, 0.255, 0.96)
 const COL_PANEL := Color(0.035, 0.062, 0.13, 0.97)
 ## Cible tactile minimale : 48 dp sur les écrans mobiles 720p/1080p (2× à 3×).
 const TOUCH_MIN := 144.0
+## Distance minimale du doigt avant qu'un glissement ne devienne un défilement.
+const SCROLL_DEADZONE := 16
 ## Géométrie de base de l'écran de jeu (1080×1920).
 const HUD_HEIGHT := 494.0
 const NAV_HEIGHT := 176.0
@@ -291,6 +293,42 @@ static func clear_children(node: Node) -> void:
 	for child in node.get_children():
 		node.remove_child(child)
 		child.queue_free()
+
+
+## Crée une zone de défilement verticale prête pour le glissement tactile.
+static func make_scroll() -> ScrollContainer:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.follow_focus = true
+	scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	scroll.scroll_deadzone = SCROLL_DEADZONE
+	scroll.ready.connect(prepare_touch_scroll.bind(scroll))
+	scroll.child_entered_tree.connect(_prepare_scroll_child)
+	return scroll
+
+
+## Rend tout le contenu d'une zone de défilement traversable au glissement tactile :
+## les boutons et les cartes laissent l'événement remonter jusqu'au ScrollContainer.
+static func prepare_touch_scroll(scroll: ScrollContainer) -> void:
+	if scroll == null:
+		return
+	scroll.scroll_deadzone = SCROLL_DEADZONE
+	for child in scroll.get_children():
+		_enable_scroll_passthrough(child)
+
+
+static func _prepare_scroll_child(child: Node) -> void:
+	_enable_scroll_passthrough(child)
+
+
+static func _enable_scroll_passthrough(node: Node) -> void:
+	if node is Control:
+		var control := node as Control
+		if control is BaseButton or control.mouse_filter == Control.MOUSE_FILTER_STOP:
+			control.mouse_filter = Control.MOUSE_FILTER_PASS
+	for child in node.get_children():
+		_enable_scroll_passthrough(child)
 
 
 static func scrim_rect(from_bottom: bool = false, height: float = 340.0, strength: float = 1.0) -> ColorRect:

@@ -23,16 +23,43 @@ func _node_has_text(node: Node, needle: String) -> bool:
 	return false
 
 
-func _panel_scroll_node(main) -> ScrollContainer:
-	for child in main.panels_root.get_children():
-		if child is ScrollContainer:
-			return child as ScrollContainer
+func _find_scroll(node: Node) -> ScrollContainer:
+	if node is ScrollContainer:
+		return node as ScrollContainer
+	for child in node.get_children():
+		var found := _find_scroll(child)
+		if found != null:
+			return found
 	return null
 
 
 func _panel_scroll(main) -> int:
-	var scroll := _panel_scroll_node(main)
+	var scroll := _find_scroll(main.panels_root)
 	return int(scroll.scroll_vertical) if scroll != null else -1
+
+
+func _touch_drag(pos: Vector2, delta: Vector2, steps: int = 8) -> void:
+	var vp := get_viewport()
+	var down := InputEventScreenTouch.new()
+	down.index = 0
+	down.pressed = true
+	down.position = pos
+	vp.push_input(down, true)
+	await get_tree().process_frame
+	for i in steps:
+		var drag := InputEventScreenDrag.new()
+		drag.index = 0
+		drag.position = pos + delta * float(i + 1) / float(steps)
+		drag.relative = delta / float(steps)
+		vp.push_input(drag, true)
+		await get_tree().process_frame
+	var up := InputEventScreenTouch.new()
+	up.index = 0
+	up.pressed = false
+	up.position = pos + delta
+	vp.push_input(up, true)
+	await get_tree().process_frame
+	await get_tree().process_frame
 
 
 func _find_label_containing(node: Node, needle: String) -> Label:
@@ -262,6 +289,70 @@ func _test_onboarding_ui(main) -> void:
 	main.debug_set_safe_insets(0.0, 0.0, 0.0, 0.0)
 	await get_tree().process_frame
 	_check(main._onboarding_card.visible and main._hud_height > hud_base + 150.0, "onboarding : carte restaurée quand l'espace revient")
+
+
+func _test_touch_scroll(main) -> void:
+	print("• Défilement tactile depuis boutons et cartes")
+	var st: Dictionary = Game.logic.new_state(1000.0, "2026-12-17", "2026-12-16")
+	st.onboarding_step = 5
+	st.shards = 500000
+	Game.replace_state_for_debug(st)
+	await get_tree().process_frame
+	main.show_tab("forge")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var scroll := _find_scroll(main.panels_root)
+	_check(scroll != null, "défilement tactile : panneau Forge avec ScrollContainer")
+	if scroll == null:
+		return
+	var btn := _find_button(main.panels_root, "Améliorer")
+	_check(btn != null and scroll.scroll_deadzone == UiKit.SCROLL_DEADZONE, "défilement tactile : bouton Forge présent et zone morte configurée")
+	if btn == null:
+		return
+	# Un glissement commencé sur un bouton fait défiler le panneau sans déclencher l'achat.
+	scroll.scroll_vertical = 0
+	await get_tree().process_frame
+	var center: Vector2 = btn.get_global_rect().get_center()
+	var pickaxe_before: int = Game.logic.upgrade_level(Game.state, "pickaxe")
+	await _touch_drag(center, Vector2(0, -300))
+	_check(scroll.scroll_vertical > 0, "glissement tactile depuis un bouton : le panneau défile")
+	_check(Game.logic.upgrade_level(Game.state, "pickaxe") == pickaxe_before, "glissement tactile depuis un bouton : aucun achat déclenché")
+	# Un glissement commencé sur une carte (hors bouton) fait aussi défiler le panneau.
+	scroll.scroll_vertical = 0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var card_pos := Vector2(scroll.get_global_rect().position.x + 200.0, center.y)
+	await _touch_drag(card_pos, Vector2(0, -300))
+	_check(scroll.scroll_vertical > 0, "glissement tactile depuis une carte : le panneau défile")
+	# Un tap avec une légère secousse reste un clic et ne fait pas défiler.
+	scroll.scroll_vertical = 0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	btn = _find_button(main.panels_root, "Améliorer")
+	var tap_center: Vector2 = btn.get_global_rect().get_center()
+	var tap_before: int = Game.logic.upgrade_level(Game.state, "pickaxe")
+	await _touch_drag(tap_center, Vector2(6, 0), 1)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var scroll_after_tap := _find_scroll(main.panels_root)
+	_check(Game.logic.upgrade_level(Game.state, "pickaxe") == tap_before + 1 and scroll_after_tap != null and scroll_after_tap.scroll_vertical == 0, "tap sur bouton dans une zone défilante : achat déclenché sans défilement")
+	# Modale des sanctuaires : glissement depuis un bouton de la liste.
+	Game.state.shards = 100000
+	main._open_modal("biomes")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var mscroll := _find_scroll(main.modal_layer)
+	var mbtn := _find_named_button(main.modal_layer, "Profondeur Galeries de quartz")
+	_check(mscroll != null and mbtn != null and not mbtn.disabled, "défilement tactile : modale des sanctuaires avec bouton actif")
+	if mscroll != null and mbtn != null:
+		mscroll.scroll_vertical = 0
+		await get_tree().process_frame
+		await _touch_drag(mbtn.get_global_rect().get_center(), Vector2(0, -300))
+		_check(mscroll.scroll_vertical > 0 and main._modal_open and int(Game.state.current_biome) == 0 and int(Game.state.current_depth) == 0 and not Game.logic.depth_unlocked(Game.state, 0, 1), "modale des sanctuaires : glissement depuis un bouton actif défile sans déclencher son action")
+	main.close_modal()
+	await get_tree().process_frame
+	main.show_tab("mine")
+	await get_tree().process_frame
 
 
 func _test_off_tab_aging(main) -> void:
@@ -548,7 +639,7 @@ func _run() -> void:
 	await get_tree().process_frame
 
 	# Défilement : conservé pendant les reconstructions, remis en haut au changement d'onglet/sous-onglet.
-	var empire_scroll := _panel_scroll_node(main)
+	var empire_scroll := _find_scroll(main.panels_root)
 	_check(empire_scroll != null, "panneau Empire défilable")
 	if empire_scroll != null:
 		empire_scroll.scroll_vertical = 420
@@ -560,7 +651,7 @@ func _run() -> void:
 	main.show_tab("empire")
 	await get_tree().process_frame
 	await get_tree().process_frame
-	var scroll2 := _panel_scroll_node(main)
+	var scroll2 := _find_scroll(main.panels_root)
 	if scroll2 != null:
 		scroll2.scroll_vertical = 500
 		await get_tree().process_frame
@@ -1589,6 +1680,7 @@ func _run() -> void:
 	await get_tree().process_frame
 	_check(is_equal_approx(main._hud_height, base_hud) and is_equal_approx(main._nav_height, base_nav), "marges sûres réinitialisées")
 
+	await _test_touch_scroll(main)
 	await _test_onboarding_ui(main)
 	await _test_sfx_music_gating()
 	await _test_autoload_music_toggle(main)
