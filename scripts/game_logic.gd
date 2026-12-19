@@ -4373,30 +4373,96 @@ func claim_contract(state: Dictionary, id: String) -> Dictionary:
 	return {"ok": true, "id": id, "tier": int(info.tier), "reward": reward, "ores": granted}
 
 
+# ---------------------------------------------------------------------------
+# Navigation : sous-onglets et destinations (source unique)
+# ---------------------------------------------------------------------------
+
+const SUBTAB_DEFS := {
+	"empire": [["machines", "Installations"], ["techs", "Technologies"], ["atelier", "Atelier"], ["eternity", "Éternité"]],
+	"relics": [["relics", "Reliques"], ["collection", "Codex"]],
+	"stars": [["renaissance", "Renaissance"], ["doctrines", "Doctrines"], ["constellations", "Constellations"], ["seals", "Sceaux"]],
+	"quests": [["today", "Aujourd'hui"], ["objectives", "Objectifs"], ["activities", "Activités"], ["profile", "Bilan"]],
+}
+
+
+func subtab_default(tab: String) -> String:
+	## Premier sous-onglet de l'onglet : valeur de repli quand aucun sous-onglet n'est disponible.
+	if not SUBTAB_DEFS.has(tab):
+		return ""
+	return String(SUBTAB_DEFS[tab][0][0])
+
+
+func _subtab_visible(state: Dictionary, tab: String, id: String) -> bool:
+	## Divulgation progressive : seuls les sous-onglets utiles à l'état courant sont proposés.
+	match tab:
+		"empire":
+			if id == "atelier":
+				return collection_count(state) > 0 or ore_stock_total(state) > 0
+			if id == "eternity":
+				return eternal_unlocked(state)
+		"quests":
+			if id == "activities":
+				# Les expéditions de la Faille exigent aussi l'Éveil de la Faille.
+				return challenges_unlocked(state)
+	return true
+
+
+func subtab_options(state: Dictionary, tab: String) -> Array:
+	## Source unique des sous-onglets : ordre, libellés, défaut (premier) et visibilité.
+	if not SUBTAB_DEFS.has(tab):
+		return []
+	var out: Array = []
+	for opt in SUBTAB_DEFS[tab]:
+		if _subtab_visible(state, tab, String(opt[0])):
+			out.append(opt)
+	return out
+
+
+func has_subtab(state: Dictionary, tab: String, subtab: String) -> bool:
+	if not SUBTAB_DEFS.has(tab):
+		return false
+	for opt in SUBTAB_DEFS[tab]:
+		if String(opt[0]) == subtab:
+			return _subtab_visible(state, tab, subtab)
+	return false
+
+
+func resolve_subtab(state: Dictionary, tab: String, subtab: String) -> String:
+	## Validation unique : garde le sous-onglet s'il est visible, sinon le défaut de l'onglet.
+	if not SUBTAB_DEFS.has(tab):
+		return ""
+	return subtab if has_subtab(state, tab, subtab) else subtab_default(tab)
+
+
+func _recommended_action(text: String, state: Dictionary, tab: String, subtab: String = "", modal: String = "") -> Dictionary:
+	## Destination unique : le sous-onglet renvoyé est toujours valide pour cet état.
+	return {"text": text, "tab": tab, "subtab": resolve_subtab(state, tab, subtab) if tab != "" else "", "modal": modal}
+
+
 func recommended_action_info(state: Dictionary) -> Dictionary:
-	## Prochaine étape utile : texte court et destination (onglet, sous-onglet ou modale).
+	## Prochaine étape utile : texte court et destination validée par la source unique des sous-onglets.
 	var active := expedition_active(state)
 	if not active.is_empty():
 		if String(active.get("phase", "")) == "buff":
-			return {"text": "Choisis un bonus temporaire pour poursuivre ton expédition.", "tab": "quests", "subtab": "activities", "modal": ""}
-		return {"text": "Ton expédition attend tes frappes dans l'onglet Défis.", "tab": "quests", "subtab": "activities", "modal": ""}
+			return _recommended_action("Choisis un bonus temporaire pour poursuivre ton expédition.", state, "quests", "activities")
+		return _recommended_action("Ton expédition attend tes frappes dans l'onglet Défis.", state, "quests", "activities")
 	if can_claim_any_eternal_challenge(state):
-		return {"text": "Un défi éternel est prêt à être réclamé dans l'onglet Défis.", "tab": "quests", "subtab": "activities", "modal": ""}
+		return _recommended_action("Un défi éternel est prêt à être réclamé dans l'onglet Défis.", state, "quests", "activities")
 	if can_claim_any_mastery(state):
-		return {"text": "Un palier de maîtrise de sanctuaire est prêt à être réclamé.", "tab": "", "subtab": "", "modal": "biomes"}
+		return _recommended_action("Un palier de maîtrise de sanctuaire est prêt à être réclamé.", state, "", "", "biomes")
 	if can_claim_any_contract(state):
-		return {"text": "Un contrat d'exploitation est prêt à être réclamé dans l'onglet Défis.", "tab": "quests", "subtab": "objectives", "modal": ""}
+		return _recommended_action("Un contrat d'exploitation est prêt à être réclamé dans l'onglet Défis.", state, "quests", "objectives")
 	if contracts_unlocked(state):
 		var active_id := String(_contract_state(state).get("active", ""))
 		var active_ok := active_id != "" and contract_unlock_reason(state, active_id) == "" and contract_tier(state, active_id) < GameData.CONTRACT_MAX_TIERS
 		if not active_ok:
 			for def in GameData.CONTRACTS:
 				if contract_unlock_reason(state, String(def.id)) == "" and contract_tier(state, String(def.id)) < GameData.CONTRACT_MAX_TIERS:
-					return {"text": "Choisis un contrat principal dans l'onglet Défis.", "tab": "quests", "subtab": "objectives", "modal": ""}
+					return _recommended_action("Choisis un contrat principal dans l'onglet Défis.", state, "quests", "objectives")
 	if can_unlock_any_biome(state):
-		return {"text": "Un nouveau sanctuaire est accessible sur la carte.", "tab": "", "subtab": "", "modal": "biomes"}
+		return _recommended_action("Un nouveau sanctuaire est accessible sur la carte.", state, "", "", "biomes")
 	if can_buy_any_upgrade(state):
-		return {"text": "Tu peux améliorer ton pic dans la Forge.", "tab": "forge", "subtab": "", "modal": ""}
+		return _recommended_action("Tu peux améliorer ton pic dans la Forge.", state, "forge")
 	var spec_ready := false
 	for def in GameData.ETERNAL_SPECS:
 		if can_buy_eternal_spec(state, String(def.id)):
@@ -4404,21 +4470,21 @@ func recommended_action_info(state: Dictionary) -> Dictionary:
 			break
 	if can_buy_any_machine(state) or can_buy_any_tech(state) or can_buy_eternal(state) or spec_ready:
 		var sub := "eternity" if spec_ready and not can_buy_any_machine(state) and not can_buy_any_tech(state) and not can_buy_eternal(state) else "machines"
-		return {"text": "Ton empire peut s'agrandir dans l'onglet Empire.", "tab": "empire", "subtab": sub, "modal": ""}
+		return _recommended_action("Ton empire peut s'agrandir dans l'onglet Empire.", state, "empire", sub)
 	if can_refine_any_relic(state):
-		return {"text": "Une relique peut être affinée dans l'onglet Reliques.", "tab": "relics", "subtab": "relics", "modal": ""}
+		return _recommended_action("Une relique peut être affinée dans l'onglet Reliques.", state, "relics", "relics")
 	var refine_ready := false
 	for def in GameData.REFINERY_RECIPES:
 		if can_refine(state, String(def.id)):
 			refine_ready = true
 			break
 	if refine_ready:
-		return {"text": "Ton stock de minerais peut être transformé dans l'atelier de l'Empire.", "tab": "empire", "subtab": "atelier", "modal": ""}
+		return _recommended_action("Ton stock de minerais peut être transformé dans l'atelier de l'Empire.", state, "empire", "atelier")
 	if expeditions_unlocked(state):
-		return {"text": "Une expédition de la Faille est disponible dans l'onglet Défis.", "tab": "quests", "subtab": "activities", "modal": ""}
+		return _recommended_action("Une expédition de la Faille est disponible dans l'onglet Défis.", state, "quests", "activities")
 	if can_prestige(state):
-		return {"text": "Tu peux renaître pour gagner de la poussière stellaire.", "tab": "stars", "subtab": "renaissance", "modal": ""}
-	return {"text": "Enchaîne les filons et remplis ta jauge de Ruée.", "tab": "mine", "subtab": "", "modal": ""}
+		return _recommended_action("Tu peux renaître pour gagner de la poussière stellaire.", state, "stars", "renaissance")
+	return _recommended_action("Enchaîne les filons et remplis ta jauge de Ruée.", state, "mine")
 
 
 func recommended_action(state: Dictionary) -> String:

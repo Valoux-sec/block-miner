@@ -43,10 +43,10 @@ var _hud_cache: Dictionary = {}
 var _tiers_fp := -1
 var _hud_timer := 0.0
 var _pending_aurore_tier := 0
-var _empire_subtab := "machines"
-var _relics_subtab := "relics"
-var _stars_subtab := "renaissance"
-var _quests_subtab := "today"
+var _empire_subtab := ""
+var _relics_subtab := ""
+var _stars_subtab := ""
+var _quests_subtab := ""
 var _assisted_prompted := false
 var _biome_name_label: Label
 var _ritual_name_label: Label
@@ -78,6 +78,10 @@ var _debug_safe_insets: Dictionary = {}
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_empire_subtab = Game.logic.subtab_default("empire")
+	_relics_subtab = Game.logic.subtab_default("relics")
+	_stars_subtab = Game.logic.subtab_default("stars")
+	_quests_subtab = Game.logic.subtab_default("quests")
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = UiKit.make_theme()
 
@@ -750,18 +754,14 @@ func _on_onboarding_cta() -> void:
 	var tab := String(def.get("tab", ""))
 	if tab == "":
 		return
-	# Le guide ouvre le sous-onglet utile même si le joueur en avait laissé un autre.
-	var guide_sub := ""
-	if tab == "empire":
-		guide_sub = "machines"
-	elif tab == "stars":
-		guide_sub = "renaissance"
+	# Le guide ouvre le sous-onglet par défaut de l'onglet cible, même si le joueur en avait laissé un autre.
+	var guide_sub: String = Game.logic.subtab_default(tab)
 	if tab != _current_tab:
 		Sfx.play("ui")
 		if guide_sub != "":
-			_apply_recommended_subtab(tab, guide_sub)
+			_apply_subtab(tab, guide_sub)
 		show_tab(tab)
-	elif guide_sub != "" and _apply_recommended_subtab(tab, guide_sub):
+	elif guide_sub != "" and _apply_subtab(tab, guide_sub):
 		Sfx.play("ui")
 		_panel_scroll_pos = 0
 		_rebuild_panel(false)
@@ -801,6 +801,10 @@ func _rebuild_panel(keep_scroll: bool = true) -> void:
 	UiKit.clear_children(panels_root)
 	if _current_tab == "mine":
 		return
+	_empire_subtab = Game.logic.resolve_subtab(Game.state, "empire", _empire_subtab)
+	_relics_subtab = Game.logic.resolve_subtab(Game.state, "relics", _relics_subtab)
+	_stars_subtab = Game.logic.resolve_subtab(Game.state, "stars", _stars_subtab)
+	_quests_subtab = Game.logic.resolve_subtab(Game.state, "quests", _quests_subtab)
 	var veil := ColorRect.new()
 	veil.color = Color(0.02, 0.035, 0.085, 0.62)
 	veil.anchor_left = 0.0
@@ -818,16 +822,12 @@ func _rebuild_panel(keep_scroll: bool = true) -> void:
 		"forge":
 			panel = PanelBuilders.build_forge(Game.state, _on_buy_upgrade)
 		"empire":
-			if not PanelBuilders._has_subtab(PanelBuilders.empire_subtabs(Game.state), _empire_subtab):
-				_empire_subtab = "machines"
 			panel = PanelBuilders.build_empire(Game.state, _empire_subtab, _on_buy_machine, _on_buy_tech, _on_switch_empire_subtab, _on_buy_eternal, _on_machine_mode, _on_install_module, _on_refine, _on_buy_eternal_spec, _on_respec_eternal_specs)
 		"relics":
 			panel = PanelBuilders.build_relics(Game.state, _on_refine_relic, _on_switch_relics_subtab, _relics_subtab)
 		"stars":
 			panel = PanelBuilders.build_stars(Game.state, _on_buy_constellation, _on_prestige_pressed, _on_buy_seal, _on_buy_stardust_well, _on_assisted_toggle, _on_assisted_threshold, _on_assisted_confirm, _on_choose_doctrine, _stars_subtab, _on_switch_stars_subtab)
 		"quests":
-			if not PanelBuilders._has_subtab(PanelBuilders.quests_subtabs(Game.state), _quests_subtab):
-				_quests_subtab = "today"
 			panel = PanelBuilders.build_quests(Game.state, _on_claim_quest, _on_claim_blessing, _on_claim_achievement, Game.today(), Game.yesterday(), _on_claim_milestone, _on_claim_challenge, _on_expedition_open, _on_start_eternal_challenge, _on_claim_eternal_challenge, _on_abandon_eternal_challenge, _on_set_active_contract, _on_claim_contract, _quests_subtab, _on_switch_quests_subtab)
 	if panel != null:
 		panels_root.add_child(panel)
@@ -1155,23 +1155,30 @@ func _tab_label(tab_id: String) -> String:
 	return ""
 
 
-func _apply_recommended_subtab(tab: String, sub: String) -> bool:
-	## Ouvre directement le bon sous-onglet quand la recommandation vise un onglet à sous-menus.
-	if sub == "":
+func _apply_subtab(tab: String, sub: String) -> bool:
+	## Valide via la source unique et mémorise le sous-onglet de l'onglet cible.
+	if not Game.logic.has_subtab(Game.state, tab, sub):
 		return false
-	if tab == "empire" and PanelBuilders._has_subtab(PanelBuilders.empire_subtabs(Game.state), sub) and _empire_subtab != sub:
-		_empire_subtab = sub
-		return true
-	if tab == "stars" and _stars_subtab != sub:
-		_stars_subtab = sub
-		return true
-	if tab == "quests" and PanelBuilders._has_subtab(PanelBuilders.quests_subtabs(Game.state), sub) and _quests_subtab != sub:
-		_quests_subtab = sub
-		return true
-	if tab == "relics" and _relics_subtab != sub:
-		_relics_subtab = sub
-		return true
-	return false
+	match tab:
+		"empire":
+			if _empire_subtab == sub:
+				return false
+			_empire_subtab = sub
+		"relics":
+			if _relics_subtab == sub:
+				return false
+			_relics_subtab = sub
+		"stars":
+			if _stars_subtab == sub:
+				return false
+			_stars_subtab = sub
+		"quests":
+			if _quests_subtab == sub:
+				return false
+			_quests_subtab = sub
+		_:
+			return false
+	return true
 
 
 func _on_recommend_pressed() -> void:
@@ -1185,7 +1192,7 @@ func _on_recommend_pressed() -> void:
 	var tab := String(info.get("tab", ""))
 	if tab == "":
 		return
-	var changed := _apply_recommended_subtab(tab, String(info.get("subtab", "")))
+	var changed := _apply_subtab(tab, String(info.get("subtab", "")))
 	if tab == _current_tab:
 		if changed:
 			Sfx.play("ui")
@@ -1199,40 +1206,24 @@ func _on_recommend_pressed() -> void:
 
 
 func _on_switch_empire_subtab(subtab: String) -> void:
-	if _empire_subtab == subtab:
-		return
-	if not PanelBuilders._has_subtab(PanelBuilders.empire_subtabs(Game.state), subtab):
-		return
-	_empire_subtab = subtab
-	Sfx.play("ui")
-	_panel_scroll_pos = 0
-	_rebuild_panel(false)
+	_switch_panel_subtab("empire", subtab)
 
 
 func _on_switch_stars_subtab(subtab: String) -> void:
-	if _stars_subtab == subtab:
-		return
-	_stars_subtab = subtab
-	Sfx.play("ui")
-	_panel_scroll_pos = 0
-	_rebuild_panel(false)
+	_switch_panel_subtab("stars", subtab)
 
 
 func _on_switch_quests_subtab(subtab: String) -> void:
-	if _quests_subtab == subtab:
-		return
-	if not PanelBuilders._has_subtab(PanelBuilders.quests_subtabs(Game.state), subtab):
-		return
-	_quests_subtab = subtab
-	Sfx.play("ui")
-	_panel_scroll_pos = 0
-	_rebuild_panel(false)
+	_switch_panel_subtab("quests", subtab)
 
 
 func _on_switch_relics_subtab(subtab: String) -> void:
-	if _relics_subtab == subtab:
+	_switch_panel_subtab("relics", subtab)
+
+
+func _switch_panel_subtab(tab: String, subtab: String) -> void:
+	if not _apply_subtab(tab, subtab):
 		return
-	_relics_subtab = subtab
 	Sfx.play("ui")
 	_panel_scroll_pos = 0
 	_rebuild_panel(false)
@@ -1722,10 +1713,10 @@ func _on_reset_confirm() -> void:
 	close_modal()
 	_pending_aurore_tier = 0
 	_tiers_fp = -1
-	_empire_subtab = "machines"
-	_relics_subtab = "relics"
-	_stars_subtab = "renaissance"
-	_quests_subtab = "today"
+	_empire_subtab = Game.logic.subtab_default("empire")
+	_relics_subtab = Game.logic.subtab_default("relics")
+	_stars_subtab = Game.logic.subtab_default("stars")
+	_quests_subtab = Game.logic.subtab_default("quests")
 	mine_view.clear_banner_queue()
 	Game.reset_game()
 	Sfx.apply_settings(Game.state.settings)
@@ -1752,7 +1743,7 @@ func _on_ritual_pressed() -> void:
 	if _modal_open:
 		return
 	Sfx.play("ui")
-	_quests_subtab = "today"
+	_quests_subtab = Game.logic.subtab_default("quests")
 	show_tab("quests")
 
 

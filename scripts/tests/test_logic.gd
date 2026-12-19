@@ -90,6 +90,7 @@ func _initialize() -> void:
 	_test_eternal_challenges()
 	_test_economy_caps()
 	_test_contracts()
+	_test_subtabs()
 	_test_balance_progression()
 
 	print("\nRÉSULTAT LOGIQUE: %d réussis, %d échoués" % [_passed, _failed])
@@ -99,6 +100,24 @@ func _initialize() -> void:
 		quit(1)
 	else:
 		quit(0)
+
+
+func _test_subtabs() -> void:
+	print("• Navigation : sous-onglets et destinations")
+	var s := _fresh(0.0)
+	_check(logic.subtab_default("empire") == "machines" and logic.subtab_default("relics") == "relics" and logic.subtab_default("stars") == "renaissance" and logic.subtab_default("quests") == "today" and logic.subtab_default("forge") == "" and logic.subtab_default("inconnu") == "", "sous-onglets : défauts uniques par onglet")
+	var relics_opts: Array = logic.subtab_options(s, "relics")
+	var stars_opts: Array = logic.subtab_options(s, "stars")
+	_check(relics_opts.size() == 2 and String(relics_opts[0][0]) == "relics" and String(relics_opts[1][1]) == "Codex" and stars_opts.size() == 4 and String(stars_opts[3][0]) == "seals", "sous-onglets : ordre et libellés Reliques/Étoiles")
+	_check(not logic.has_subtab(s, "empire", "atelier") and not logic.has_subtab(s, "empire", "eternity") and not logic.has_subtab(s, "quests", "activities"), "sous-onglets : Atelier, Éternité et Activités masqués au départ")
+	_check(logic.resolve_subtab(s, "empire", "eternity") == "machines" and logic.resolve_subtab(s, "quests", "inconnu") == "today" and logic.resolve_subtab(s, "forge", "x") == "" and not logic.has_subtab(s, "forge", "x"), "sous-onglets : validation unique et repli sur le défaut")
+	s["biomes_unlocked"][5] = true
+	_check(not logic.has_subtab(s, "quests", "activities"), "sous-onglets : Activités masquées sans l'Éveil de la Faille")
+	s.seals["eveil_faille"] = 1
+	_check(logic.has_subtab(s, "empire", "eternity") and logic.has_subtab(s, "quests", "activities") and logic.resolve_subtab(s, "quests", "activities") == "activities", "sous-onglets : Éternité et Activités révélés par l'Éveil de la Faille")
+	s["eternal_level"] = 2
+	s.seals.erase("eveil_faille")
+	_check(not logic.has_subtab(s, "empire", "eternity"), "sous-onglets : Éternité masquée sans sceau, même avec un niveau de Forge")
 
 
 func _test_initial_state() -> void:

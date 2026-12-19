@@ -58,19 +58,6 @@ static func _tier_pips(tier: int, color: Color, height: float = 12.0, total: int
 	return row
 
 
-static func _tip_card(icon_name: String, text: String, color: Color) -> PanelContainer:
-	var p := UiKit.make_panel(UiKit.box(Color(0.05, 0.085, 0.17, 0.74), 24, Color(color, 0.24), 2, 22, 18))
-	var row := UiKit.make_row(16)
-	p.add_child(row)
-	var ic := UiKit.make_icon(icon_name, color, 40)
-	ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(ic)
-	var l := UiKit.make_label(text, 30, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true)
-	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(l)
-	return p
-
-
 static func _cost_row(icon_name: String, amount_text: String, color: Color, affordable: bool) -> HBoxContainer:
 	var row := UiKit.make_row(8)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -99,34 +86,6 @@ static func _subtab_row(options: Array, active: String, on_switch: Callable) -> 
 			b.pressed.connect(on_switch.bind(oid))
 		row.add_child(b)
 	return row
-
-
-static func _has_subtab(options: Array, id: String) -> bool:
-	for opt in options:
-		if String(opt[0]) == id:
-			return true
-	return false
-
-
-static func empire_subtabs(state: Dictionary) -> Array:
-	## Divulgation progressive : l'Atelier n'apparaît qu'avec du minerai, l'Éternité avec l'Éveil de la Faille.
-	var options: Array = [["machines", "Installations"], ["techs", "Technologies"]]
-	var logic = Game.logic
-	if logic.collection_count(state) > 0 or logic.ore_stock_total(state) > 0:
-		options.append(["atelier", "Atelier"])
-	if logic.eternal_unlocked(state) or logic.eternal_level(state) > 0:
-		options.append(["eternity", "Éternité"])
-	return options
-
-
-static func quests_subtabs(state: Dictionary) -> Array:
-	## Aujourd'hui et Objectifs sont toujours là ; Activités n'apparaît qu'avec la Faille.
-	var options: Array = [["today", "Aujourd'hui"], ["objectives", "Objectifs"]]
-	var logic = Game.logic
-	if logic.challenges_unlocked(state) or logic.expeditions_unlocked(state):
-		options.append(["activities", "Activités"])
-	options.append(["profile", "Bilan"])
-	return options
 
 
 # ---------------------------------------------------------------------------
@@ -264,12 +223,14 @@ static func _upgrade_preview(state: Dictionary, id: String) -> String:
 # RELIQUES
 # ---------------------------------------------------------------------------
 
-static func build_relics(state: Dictionary, on_refine: Callable, on_switch: Callable = Callable(), subtab: String = "relics") -> Control:
+static func build_relics(state: Dictionary, on_refine: Callable, on_switch: Callable = Callable(), subtab: String = "") -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("TRÉSORS DES GARDIENS", "Reliques", "Affine tes reliques avec des cristaux pour renforcer tous tes gains.", C_VIOLET)
 	var scroll: ScrollContainer = parts[0]
 	var v: VBoxContainer = parts[1]
-	v.add_child(_subtab_row([["relics", "Reliques"], ["collection", "Codex"]], subtab, on_switch))
+	var subtabs: Array = logic.subtab_options(state, "relics")
+	subtab = logic.resolve_subtab(state, "relics", subtab)
+	v.add_child(_subtab_row(subtabs, subtab, on_switch))
 	if subtab == "collection":
 		v.add_child(_build_collection(state))
 		return scroll
@@ -482,9 +443,8 @@ static func build_empire(state: Dictionary, subtab: String, on_machine: Callable
 	var eff := int(round(logic.power_efficiency(state) * 100.0))
 	var eff_col := C_GREEN if eff >= 99 else (C_GOLD if eff >= 70 else C_CORAL)
 	v.add_child(UiKit.make_label("Efficacité : %d %%  •  hors-ligne : %s éclats/s (max %d h)" % [eff, GameData.format_decimal(logic.offline_sps(state), 2), int(round(float(logic.offline_cap_seconds(state)) / 3600.0))], 28, eff_col if eff < 99 else C_MUTED, "semi", HORIZONTAL_ALIGNMENT_LEFT, true))
-	var subtabs: Array = empire_subtabs(state)
-	if not _has_subtab(subtabs, subtab):
-		subtab = "machines"
+	var subtabs: Array = logic.subtab_options(state, "empire")
+	subtab = logic.resolve_subtab(state, "empire", subtab)
 	v.add_child(_subtab_row(subtabs, subtab, on_switch))
 	if subtab == "machines":
 		v.add_child(_section_title("INSTALLATIONS"))
@@ -772,13 +732,12 @@ static func _append_doctrines_section(v: VBoxContainer, state: Dictionary, on_do
 		v.add_child(none_btn)
 
 
-static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable, on_seal: Callable = Callable(), on_stardust_well: Callable = Callable(), on_assisted_toggle: Callable = Callable(), on_assisted_threshold: Callable = Callable(), on_assisted_confirm: Callable = Callable(), on_doctrine: Callable = Callable(), subtab: String = "renaissance", on_switch: Callable = Callable()) -> Control:
+static func build_stars(state: Dictionary, on_constellation: Callable, on_prestige: Callable, on_seal: Callable = Callable(), on_stardust_well: Callable = Callable(), on_assisted_toggle: Callable = Callable(), on_assisted_threshold: Callable = Callable(), on_assisted_confirm: Callable = Callable(), on_doctrine: Callable = Callable(), subtab: String = "", on_switch: Callable = Callable()) -> Control:
 	var parts: Array = _scroll_root("BOUCLE ÉTERNELLE", "Étoiles", "Renaissance, doctrines, constellations et sceaux : choisis ta voie.", C_GOLD)
 	var scroll: ScrollContainer = parts[0]
 	var v: VBoxContainer = parts[1]
-	var tabs: Array = [["renaissance", "Renaissance"], ["doctrines", "Doctrines"], ["constellations", "Constellations"], ["seals", "Sceaux"]]
-	if not _has_subtab(tabs, subtab):
-		subtab = "renaissance"
+	var tabs: Array = Game.logic.subtab_options(state, "stars")
+	subtab = Game.logic.resolve_subtab(state, "stars", subtab)
 	v.add_child(_subtab_row(tabs, subtab, on_switch))
 	match subtab:
 		"doctrines":
@@ -1123,9 +1082,6 @@ static func _append_expeditions_section(v: VBoxContainer, state: Dictionary, on_
 	var logic = Game.logic
 	v.add_child(_section_title("EXPÉDITIONS DE LA FAILLE", C_CORAL.lightened(0.15)))
 	v.add_child(UiKit.make_label("Un mode actif en salles : extraction, événements, gardiens et bonus temporaires à assembler. Ton pic et tes choix font la différence.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-	if not logic.expeditions_unlocked(state):
-		_append_locked_card(v, "Expéditions verrouillées", "Découvre la Faille Primordiale (sceau de l'Éveil de la Faille) pour ouvrir les Expéditions de la Faille.")
-		return
 	var active: Dictionary = logic.expedition_active(state)
 	var wins: int = logic.expedition_wins(state)
 	var running := not active.is_empty()
@@ -1320,9 +1276,6 @@ static func _append_contracts_section(v: VBoxContainer, state: Dictionary, on_se
 	var logic = Game.logic
 	v.add_child(_section_title("CONTRATS D'EXPLOITATION", C_TEAL.lightened(0.15)))
 	v.add_child(UiKit.make_label("Des objectifs permanents par paliers : choisis un contrat principal, poursuis-le à ton rythme et réclame des ressources utiles. Seul le contrat principal progresse ; changer de contrat principal conserve la progression de chacun.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-	if not logic.contracts_unlocked(state):
-		_append_locked_card(v, "Contrats verrouillés", "Construis ta première installation dans l'Empire minier pour ouvrir les contrats d'exploitation.")
-		return
 	var active_id := ""
 	var raw_contracts = state.get("contracts", {})
 	if raw_contracts is Dictionary:
@@ -1603,14 +1556,13 @@ static func _append_achievements_section(v: VBoxContainer, state: Dictionary, on
 		v.add_child(acard)
 
 
-static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable(), on_claim_challenge: Callable = Callable(), on_expedition_open: Callable = Callable(), on_start_eternal: Callable = Callable(), on_claim_eternal: Callable = Callable(), on_abandon_eternal: Callable = Callable(), on_set_contract: Callable = Callable(), on_claim_contract: Callable = Callable(), subtab: String = "today", on_switch: Callable = Callable()) -> Control:
+static func build_quests(state: Dictionary, on_claim_quest: Callable, on_claim_blessing: Callable, on_claim_achievement: Callable, today: String, yesterday: String, on_claim_milestone: Callable = Callable(), on_claim_challenge: Callable = Callable(), on_expedition_open: Callable = Callable(), on_start_eternal: Callable = Callable(), on_claim_eternal: Callable = Callable(), on_abandon_eternal: Callable = Callable(), on_set_contract: Callable = Callable(), on_claim_contract: Callable = Callable(), subtab: String = "", on_switch: Callable = Callable()) -> Control:
 	var logic = Game.logic
 	var parts: Array = _scroll_root("DÉFIS DE L'AUBE", "Défis", "Ta récompense du jour, tes objectifs et tes activités, sans mélange.", C_TEAL)
 	var scroll: ScrollContainer = parts[0]
 	var v: VBoxContainer = parts[1]
-	var tabs: Array = quests_subtabs(state)
-	if not _has_subtab(tabs, subtab):
-		subtab = "today"
+	var tabs: Array = logic.subtab_options(state, "quests")
+	subtab = logic.resolve_subtab(state, "quests", subtab)
 	v.add_child(_subtab_row(tabs, subtab, on_switch))
 	match subtab:
 		"objectives":
@@ -1683,8 +1635,6 @@ static func _append_eternal_specs_section(v: VBoxContainer, state: Dictionary, o
 		head.add_child(nl)
 		head.add_child(UiKit.make_pill("%d / %d" % [lvl, int(def.max_level)], col if not maxed else C_GREEN, 24))
 		info.add_child(UiKit.make_label(String(def.desc), 27, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-		if not bool(cost.get("unlocked", false)):
-			info.add_child(UiKit.make_label("Forge primordiale niveau 1 requise.", 26, C_GOLD_SOFT, "semi"))
 		var action := UiKit.make_col(4)
 		action.custom_minimum_size.x = 228.0
 		action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1720,10 +1670,6 @@ static func _append_eternity_section(v: VBoxContainer, state: Dictionary, on_ete
 	var logic = Game.logic
 	v.add_child(_section_title("FORGE PRIMORDIALE", C_VIOLET.lightened(0.2)))
 	v.add_child(UiKit.make_label("Chaque niveau renforce de 8 % les éclats, le Savoir et les Noyaux produits. Conservé à la Renaissance.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-	if not logic.eternal_unlocked(state):
-		_append_locked_card(v, "Forge verrouillée", "Grave le sceau de l'Éveil de la Faille pour ouvrir la Forge primordiale.")
-		_append_eternal_specs_section(v, state, on_buy_spec, on_respec)
-		return
 	var e_lvl: int = logic.eternal_level(state)
 	var e_info: Dictionary = logic.eternal_cost_info(state)
 	var e_maxed := bool(e_info.maxed)
@@ -1774,10 +1720,6 @@ static func _append_rendement_section(v: VBoxContainer, state: Dictionary, on_cl
 	var ch: Dictionary = logic.challenge_info(state)
 	v.add_child(_section_title("DÉFIS DE RENDEMENT", C_GOLD_SOFT))
 	v.add_child(UiKit.make_label("Des paliers répétables, toujours plus exigeants, qui rapportent des Noyaux et du Savoir pour la Forge primordiale.", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-	if bool(ch.locked):
-		_append_locked_card(v, "Défis verrouillés", "Grave le sceau de l'Éveil de la Faille pour ouvrir la Faille Primordiale et les défis de rendement.")
-		v.add_child(_tip_card("moon", "Les défis alternent Moisson de l'ère (éclats gagnés dans l'ère) et Cadence hors-ligne (éclats/s automatiques).", C_TEAL))
-		return
 	var ch_col := Color(String(ch.color))
 	var ch_can := bool(ch.claimable)
 	var ch_max := bool(ch.maxed)
@@ -1832,9 +1774,6 @@ static func _append_eternal_challenges_section(v: VBoxContainer, state: Dictiona
 	var logic = Game.logic
 	v.add_child(_section_title("DÉFIS ÉTERNELS À MODIFICATEURS", C_CORAL.lightened(0.15)))
 	v.add_child(UiKit.make_label("Un seul défi actif à la fois. Chaque défi applique un modificateur pendant sa durée ; termine l'objectif puis réclame la récompense. Chaque rang augmente l'objectif et les gains. Hors-ligne, seul Serment de disette progresse (éclats gagnés).", 28, C_MUTED, "medium", HORIZONTAL_ALIGNMENT_LEFT, true))
-	if not logic.challenges_unlocked(state):
-		_append_locked_card(v, "Défis éternels verrouillés", "Grave le sceau de l'Éveil de la Faille pour ouvrir les défis éternels à modificateurs.")
-		return
 	var active_id: String = logic.eternal_challenge_active_id(state)
 	for def in GameData.ETERNAL_CHALLENGES:
 		var id := String(def.id)
